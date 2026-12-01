@@ -260,6 +260,28 @@ pub(crate) fn resolved_widget_geometry_fallback(
                 // Otherwise the children paint past the Tabs box and overlap
                 // the following Body/Pages sibling.
                 fallback.height = Some(tabs_header_height_for_style(computed_style, theme, 1.0));
+            } else {
+                // Tab bodies are laid out outside Taffy, so the Tabs box is a
+                // leaf with no intrinsic height. Inside a scroll parent (where
+                // there is no free space to grow into) that collapsed the strip
+                // to its border. Reserve the header plus the tallest tab body
+                // so the height stays stable while switching tabs.
+                let gap = theme.spacing.max(0.0);
+                let body = node
+                    .children
+                    .iter()
+                    .filter(|child| child.kind == WidgetKind::Tab)
+                    .map(|tab| {
+                        let heights = tab
+                            .children
+                            .iter()
+                            .map(|child| estimated_node_height(child, theme, 1.0));
+                        let count = tab.children.len();
+                        heights.sum::<f32>() + gap * count.saturating_sub(1) as f32
+                    })
+                    .fold(0.0_f32, f32::max);
+                fallback.min_height =
+                    Some(tabs_header_height_for_style(computed_style, theme, 1.0) + body);
             }
         }
         _ => {}
@@ -275,6 +297,39 @@ pub(crate) fn resolved_widget_layout_fallback(
 ) -> NativeLayoutFallback {
     let mut fallback = invariant_widget_layout_fallback(node.kind);
     match node.kind {
+        WidgetKind::FlowLayout => {
+            // A content-height wrapping row must keep its Taffy-measured height
+            // beside a flexible scroll viewport. Shrinking the outer box does
+            // not shrink its wrapped rows and lets them paint over the next
+            // sibling. Horizontal parents still need width shrinking to wrap.
+            let auto_height = computed_style.layout.height.is_none()
+                && matches!(
+                    computed_style.layout.height_value,
+                    None | Some(LayoutLength::Auto)
+                )
+                && node.props.fixed_height.is_none()
+                && computed_style.layout.max_height.is_none()
+                && computed_style.layout.max_height_value.is_none()
+                && computed_style.layout.flex_basis.is_none()
+                && computed_style.layout.flex_basis_value.is_none();
+            let visible_overflow = matches!(
+                computed_style
+                    .layout
+                    .overflow_y
+                    .or(computed_style.layout.overflow),
+                None | Some(OverflowStyle::Visible)
+            );
+            if auto_height
+                && visible_overflow
+                && matches!(
+                    context.parent_flex_direction,
+                    Some(FlexDirectionStyle::Column | FlexDirectionStyle::ColumnReverse)
+                )
+            {
+                fallback.flex_shrink = Some(0.0);
+            }
+            // Authored flex_shrink is applied after this fallback.
+        }
         WidgetKind::HLayout | WidgetKind::VLayout => {
             fallback.flex_shrink = Some(if context.parent_kind == Some(WidgetKind::Window) {
                 1.0
@@ -409,7 +464,7 @@ pub(crate) fn resolved_widget_layout_fallback(
         && computed_style.layout.flex_shrink.is_none()
         && matches!(
             node.kind,
-            WidgetKind::Panel | WidgetKind::Sidebar | WidgetKind::Collapsible
+            WidgetKind::Panel | WidgetKind::Sidebar | WidgetKind::Collapsible | WidgetKind::Tabs
         )
     {
         fallback.flex_shrink = Some(0.0);
@@ -1780,6 +1835,8 @@ fn style_for_with_viewport(
         WidgetKind::PieChart
         | WidgetKind::Histogram
         | WidgetKind::RangeHistogram
+        | WidgetKind::AttitudeSphere
+        | WidgetKind::TranslationTrace
         | WidgetKind::AccelerationBars
         | WidgetKind::BarChart
         | WidgetKind::Heatmap
@@ -3877,7 +3934,7 @@ fn apply_node_style(
         && layout.flex_shrink.is_none()
         && matches!(
             node.kind,
-            WidgetKind::Panel | WidgetKind::Sidebar | WidgetKind::Collapsible
+            WidgetKind::Panel | WidgetKind::Sidebar | WidgetKind::Collapsible | WidgetKind::Tabs
         )
     {
         // A scroll/clip owner must measure its direct children at their natural
@@ -12826,6 +12883,103 @@ mod tests {
                 layout.rects["button"],
             );
         }
+    }
+
+    #[test]
+    fn flow_layout_preserves_wrapped_height_above_scroll_area() {
+        let tree = crate::document::parse_widget_node(&serde_json::json!({
+            "id": "window", "type": "window", "style": {"gap": 10},
+            "children": [
+                {"id": "flow", "type": "flow_layout", "style": {"gap": 8},
+                 "children": [
+                    {"id": "first", "type": "button", "props": {"width": 100, "height": 25}},
+                    {"id": "second", "type": "button", "props": {"width": 72, "height": 25}},
+                    {"id": "third", "type": "button", "props": {"width": 280, "height": 25}}
+                 ]},
+                {"id": "body", "type": "scroll_area", "children": [
+                    {"id": "content", "type": "panel", "style": {"height": 1500, "flex_shrink": 0}}
+                ]}
+            ]
+        }))
+        .unwrap();
+        let state = WidgetState::from_tree(&tree);
+        for scale in [1.0, 1.5] {
+            // Reuse the tree through a wide/narrow/wide sequence.
+            for width in [1100.0, 390.0, 320.0, 1100.0] {
+                let layout = compute_layout(
+                    &tree,
+                    width * scale,
+                    720.0 * scale,
+                    scale,
+                    &Theme::dark(),
+                    Some(&state),
+                );
+                let flow = layout.rects["flow"];
+                let body = layout.rects["body"];
+                for id in ["first", "second", "third"] {
+                    let child = layout.rects[id];
+                    assert!(
+                        child.y + child.h <= flow.y + flow.h + 0.5,
+                        "{width}@{scale}: {id} {child:?} escapes flow {flow:?}"
+                    );
+                    assert!(
+                        child.y + child.h <= body.y + 0.5,
+                        "{width}@{scale}: {id} overlaps scroll body {body:?}"
+                    );
+                }
+                assert!(body.h > 0.0);
+                assert!(layout.scroll_max_y["body"] > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn flow_layout_keeps_authored_height_and_shrink_overrides() {
+        for flow_style in [
+            serde_json::json!({"height": 20, "overflow_y": "hidden"}),
+            serde_json::json!({"max_height": 20, "overflow_y": "auto"}),
+            serde_json::json!({"flex_shrink": 1}),
+        ] {
+            let tree = crate::document::parse_widget_node(&serde_json::json!({
+                "id": "window", "type": "window", "children": [
+                    {"id": "flow", "type": "flow_layout", "style": flow_style,
+                     "children": [
+                        {"id": "button", "type": "button", "props": {"height": 40}}
+                     ]},
+                    {"id": "body", "type": "scroll_area", "children": [
+                        {"id": "content", "type": "panel", "style": {"height": 1500, "flex_shrink": 0}}
+                    ]}
+                ]
+            })).unwrap();
+            let layout = compute_layout(&tree, 390.0, 300.0, 1.0, &Theme::dark(), None);
+            assert!(
+                layout.rects["flow"].h < 40.0,
+                "explicit constraints must still be honored: {flow_style:?}, {:?}",
+                layout.rects["flow"]
+            );
+        }
+    }
+
+    #[test]
+    fn flow_layout_still_shrinks_in_horizontal_parent() {
+        let tree = crate::document::parse_widget_node(&serde_json::json!({
+            "id": "window", "type": "window", "children": [
+                {"id": "row", "type": "h_layout", "children": [
+                    {"id": "flow", "type": "flow_layout", "style": {"gap": 8}, "children": [
+                        {"id": "first", "type": "button", "props": {"width": 120, "height": 25}},
+                        {"id": "second", "type": "button", "props": {"width": 120, "height": 25}}
+                    ]},
+                    {"id": "side", "type": "panel", "style": {"width": 160, "flex_shrink": 0}}
+                ]}
+            ]
+        }))
+        .unwrap();
+        let layout = compute_layout(&tree, 390.0, 300.0, 1.0, &Theme::dark(), None);
+        let flow = layout.rects["flow"];
+        let side = layout.rects["side"];
+        assert!(flow.w < 250.0, "flow must shrink to make room: {flow:?}");
+        assert!(flow.x + flow.w <= side.x + 0.5);
+        assert!(layout.rects["second"].y > layout.rects["first"].y);
     }
 
     #[test]

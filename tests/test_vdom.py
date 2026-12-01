@@ -88,6 +88,15 @@ def test_vdom_diff_emits_targeted_prop_and_style_patches() -> None:
     assert all(patch.kind != Patch.REPLACE_NODE for patch in patches)
 
 
+def test_translation_trace_diff_sends_one_point_per_sample() -> None:
+    old = dg.TranslationTrace(id="trace", parent=None).to_vnode()
+    new = dg.TranslationTrace(id="trace", x=2, y=3, range_m=8, parent=None).to_vnode()
+    assert [(p.prop, p.value) for p in diff(old, new)] == [
+        ("translation_position", (2, 3)),
+        ("range_m", 8),
+    ]
+
+
 def test_vdom_diff_replaces_node_when_identity_changes() -> None:
     old = widget_to_vnode(dg.Label("Old", id="same-id", key="old", parent=None))
     new = widget_to_vnode(dg.Label("New", id="same-id", key="new", parent=None))

@@ -4950,6 +4950,266 @@ fn emit_range_histogram(
     }
 }
 
+fn inst_attitude_sphere(
+    rect: [f32; 4],
+    sky: [f32; 4],
+    ground: [f32; 4],
+    line: [f32; 4],
+    marker: [f32; 4],
+    rim: [f32; 4],
+    roll_cos: f32,
+    roll_sin: f32,
+    pitch_cos: f32,
+    pitch_sin: f32,
+    show_grid: bool,
+    high_quality_grid: bool,
+) -> RectInstance {
+    let mut instance = inst_radii(rect, sky, [0.0; 4]);
+    instance.params = [1.0, 0.0, 0.0, 7.0];
+    instance.color2 = ground;
+    instance.color3 = line;
+    instance.color4 = marker;
+    instance.color5 = rim;
+    instance.paint = [
+        if show_grid {
+            if high_quality_grid {
+                2.0
+            } else {
+                1.0
+            }
+        } else {
+            0.0
+        },
+        0.0,
+        0.0,
+        0.0,
+    ];
+    instance.gradient_stops2 = [roll_cos, roll_sin, pitch_cos, pitch_sin];
+    instance
+}
+
+fn emit_attitude_heading_ticks(
+    out: &mut Vec<RectInstance>,
+    sphere: [f32; 4],
+    line: [f32; 4],
+    marker: [f32; 4],
+    yaw_rad: f32,
+    sf: f32,
+) {
+    let cx = sphere[0] + sphere[2] * 0.5;
+    let cy = sphere[1] + sphere[3] * 0.5;
+    let radius = sphere[2].min(sphere[3]) * 0.5;
+    let tau = std::f32::consts::TAU;
+    let tick_radius = radius * 0.90;
+    let minor_len = (radius * 0.075).max(4.0 * sf);
+    let major_len = (radius * 0.13).max(8.0 * sf);
+    let minor_w = (1.4 * sf).max(1.0);
+    let major_w = (2.2 * sf).max(1.5);
+
+    for index in 0..12 {
+        let major = index % 3 == 0;
+        let red_reference = index == 0;
+        let angle = index as f32 * tau / 12.0 - yaw_rad;
+        let len = if major { major_len } else { minor_len };
+        let width = if major { major_w } else { minor_w };
+        let center_r = tick_radius - len * 0.5;
+        let tx = cx + angle.sin() * center_r;
+        let ty = cy - angle.cos() * center_r;
+        let mut tick = inst_radii(
+            [tx - width * 0.5, ty - len * 0.5, width, len],
+            if red_reference { marker } else { line },
+            [width * 0.5; 4],
+        );
+        tick.transform2[0] = angle;
+        out.push(tick);
+    }
+}
+
+fn emit_attitude_sphere(
+    out: &mut Vec<RectInstance>,
+    node: &WidgetNode,
+    theme: &Theme,
+    sf: f32,
+    rect: [f32; 4],
+    styled_bg: Option<[f32; 4]>,
+    styled_border: Option<[f32; 4]>,
+    radii: [f32; 4],
+    border_w: f32,
+) {
+    let Some(props) = node.props.attitude_sphere.as_ref() else {
+        return;
+    };
+    emit_bordered_rect_radii(
+        out,
+        rect,
+        styled_border.unwrap_or(theme.border),
+        styled_bg.unwrap_or(theme.surface),
+        radii,
+        border_w,
+    );
+
+    let readout_h = if props.show_readout {
+        (20.0 * sf).min(rect[3] * 0.22).max(14.0)
+    } else {
+        0.0
+    };
+    let sphere_area_h = (rect[3] - readout_h).max(1.0);
+    let pad = (10.0 * sf).min(rect[2].min(sphere_area_h) * 0.12).max(2.0);
+    let size = (rect[2] - pad * 2.0)
+        .min(sphere_area_h - pad * 2.0)
+        .max(1.0);
+    let sphere = [
+        rect[0] + (rect[2] - size) * 0.5,
+        rect[1] + (sphere_area_h - size) * 0.5,
+        size,
+        size,
+    ];
+    let pitch_norm = (props.pitch / 90.0).clamp(-0.85, 0.85);
+    let pitch_angle = pitch_norm * 1.05;
+    let roll_rad = props.roll.to_radians();
+    let yaw_rad = props.yaw.to_radians();
+    let line = [0.94, 0.97, 1.0, 0.82];
+    let marker = [1.0, 0.18, 0.14, 1.0];
+    out.push(inst_attitude_sphere(
+        sphere,
+        [0.12, 0.34, 0.72, 1.0],
+        [0.46, 0.30, 0.16, 1.0],
+        line,
+        marker,
+        theme.border,
+        roll_rad.cos(),
+        roll_rad.sin(),
+        pitch_angle.cos(),
+        pitch_angle.sin(),
+        props.show_grid,
+        props.high_quality_grid,
+    ));
+    if props.show_heading {
+        emit_attitude_heading_ticks(out, sphere, line, marker, yaw_rad, sf);
+    }
+}
+
+fn emit_translation_trace(
+    out: &mut Vec<RectInstance>,
+    node: &WidgetNode,
+    theme: &Theme,
+    sf: f32,
+    rect: [f32; 4],
+    styled_bg: Option<[f32; 4]>,
+    styled_border: Option<[f32; 4]>,
+    radii: [f32; 4],
+    border_w: f32,
+) {
+    let Some(props) = node.props.translation_trace.as_ref() else {
+        return;
+    };
+    emit_bordered_rect_radii(
+        out,
+        rect,
+        styled_border.unwrap_or(theme.border),
+        styled_bg.unwrap_or(theme.surface),
+        radii,
+        border_w,
+    );
+
+    let pad = (12.0 * sf).min(rect[2].min(rect[3]) * 0.14).max(3.0);
+    let size = (rect[2] - pad * 2.0).min(rect[3] - pad * 2.0).max(1.0);
+    let plot = [
+        rect[0] + (rect[2] - size) * 0.5,
+        rect[1] + (rect[3] - size) * 0.5,
+        size,
+        size,
+    ];
+    let cx = plot[0] + plot[2] * 0.5;
+    let cy = plot[1] + plot[3] * 0.5;
+    let radius = plot[2].min(plot[3]) * 0.5;
+    let range_m = props.range_m.max(0.5);
+    let ring_step = props.ring_step_m.max(0.25);
+    let axis = [0.70, 0.80, 0.92, 0.42];
+    let ring = [0.50, 0.68, 0.92, 0.36];
+    let trail = [0.15, 0.78, 1.0, 1.0];
+    let current = [1.0, 0.78, 0.16, 1.0];
+
+    push_line_segment(out, [plot[0], cy], [plot[0] + plot[2], cy], 1.2 * sf, axis);
+    push_line_segment(out, [cx, plot[1]], [cx, plot[1] + plot[3]], 1.2 * sf, axis);
+
+    let ring_count = (range_m / ring_step).floor().clamp(1.0, 12.0) as usize;
+    for ring_index in 1..=ring_count {
+        let r = radius * ((ring_index as f32 * ring_step) / range_m).min(1.0);
+        let dots = ((r / (4.5 * sf).max(1.0)).round() as usize).clamp(16, 64);
+        let dot_size = (2.2 * sf).max(1.2);
+        for dot_index in 0..dots {
+            let angle = dot_index as f32 * std::f32::consts::TAU / dots as f32;
+            let x = cx + angle.cos() * r;
+            let y = cy + angle.sin() * r;
+            out.push(inst_radii(
+                [x - dot_size * 0.5, y - dot_size * 0.5, dot_size, dot_size],
+                ring,
+                [dot_size * 0.5; 4],
+            ));
+        }
+    }
+
+    let map_point = |point: [f32; 2]| -> Option<[f32; 2]> {
+        let x = point[0];
+        let y = point[1];
+        if !(x.is_finite() && y.is_finite()) {
+            return None;
+        }
+        Some([
+            cx + (x / range_m).clamp(-1.0, 1.0) * radius,
+            cy - (y / range_m).clamp(-1.0, 1.0) * radius,
+        ])
+    };
+
+    let points = &props.trail;
+    let total = points.len().max(1) as f32;
+    let mut prev: Option<[f32; 2]> = None;
+    for (index, point) in points.iter().enumerate() {
+        let Some(mapped) = map_point(*point) else {
+            prev = None;
+            continue;
+        };
+        let age = (index as f32 + 1.0) / total;
+        let mut color = trail;
+        color[3] = (0.12 + age * 0.62).min(0.78);
+        if let Some(previous) = prev {
+            push_line_segment(out, previous, mapped, 1.4 * sf, color);
+        }
+        let dot = (2.2 * sf + age * 2.2 * sf).max(1.5);
+        out.push(inst_radii(
+            [mapped[0] - dot * 0.5, mapped[1] - dot * 0.5, dot, dot],
+            color,
+            [dot * 0.5; 4],
+        ));
+        prev = Some(mapped);
+    }
+
+    let current_point = map_point([props.x, props.y]).unwrap_or([cx, cy]);
+    let current_size = (8.0 * sf).max(5.0);
+    out.push(inst_radii(
+        [
+            current_point[0] - current_size * 0.5,
+            current_point[1] - current_size * 0.5,
+            current_size,
+            current_size,
+        ],
+        current,
+        [current_size * 0.5; 4],
+    ));
+    let halo = current_size * 1.9;
+    out.push(inst_radii(
+        [
+            current_point[0] - halo * 0.5,
+            current_point[1] - halo * 0.5,
+            halo,
+            halo,
+        ],
+        [current[0], current[1], current[2], 0.18],
+        [halo * 0.5; 4],
+    ));
+}
+
 fn emit_acceleration_bars(
     out: &mut Vec<RectInstance>,
     node: &WidgetNode,
@@ -14118,6 +14378,30 @@ fn emit_rects_inner(
                 border_w,
             ),
 
+            WidgetKind::AttitudeSphere => emit_attitude_sphere(
+                out,
+                node,
+                theme,
+                sf,
+                [x, y, w, h],
+                styled_bg.or(paint_fallback.background),
+                styled_border.or(paint_fallback.border_color),
+                radii,
+                border_w,
+            ),
+
+            WidgetKind::TranslationTrace => emit_translation_trace(
+                out,
+                node,
+                theme,
+                sf,
+                [x, y, w, h],
+                styled_bg.or(paint_fallback.background),
+                styled_border.or(paint_fallback.border_color),
+                radii,
+                border_w,
+            ),
+
             WidgetKind::AccelerationBars => emit_acceleration_bars(
                 out,
                 node,
@@ -16665,6 +16949,64 @@ mod tests {
             fill.paint
         );
         assert_eq!(fill.params[3], 5.0);
+    }
+
+    #[test]
+    fn imu_widgets_emit_oriented_sphere_and_position_trail() {
+        let theme = Theme::dark();
+        let render = |kind: &str, props| {
+            let node = crate::document::parse_widget_node(&serde_json::json!({
+                "id": "imu", "type": kind, "props": props,
+            }))
+            .unwrap();
+            let mut layout = LayoutResult::default();
+            layout.rects.insert(
+                node.id.clone(),
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 180.0,
+                    h: 180.0,
+                },
+            );
+            let mut out = Vec::new();
+            emit_rects(
+                &node,
+                &layout,
+                &theme,
+                1.0,
+                &WidgetState::from_tree(&node),
+                &HashMap::new(),
+                &mut out,
+            );
+            out
+        };
+        let sphere = render(
+            "attitude_sphere",
+            serde_json::json!({"roll": 90, "grid_quality": "high"}),
+        );
+        let face = sphere.iter().find(|i| i.params[3] == 7.0).unwrap();
+        assert_eq!(face.paint[0], 2.0);
+        assert!((face.gradient_stops2[1] - 1.0).abs() < 1e-5);
+        let bare = render(
+            "attitude_sphere",
+            serde_json::json!({"show_heading": false}),
+        );
+        assert_eq!(sphere.len(), bare.len() + 12);
+
+        let trace = render(
+            "translation_trace",
+            serde_json::json!({
+                "x": 4, "y": 4, "range_m": 8, "trail": [[0, 0], [4, 4]]
+            }),
+        );
+        let marker = trace
+            .iter()
+            .find(|i| i.color == [1.0, 0.78, 0.16, 1.0])
+            .unwrap();
+        assert!(marker.rect[0] > 90.0 && marker.rect[1] < 90.0);
+        let stationary = render("translation_trace", serde_json::json!({"range_m": 8}));
+        assert_eq!(trace.len(), stationary.len() + 2);
     }
 
     #[test]

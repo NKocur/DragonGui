@@ -34,9 +34,10 @@ Modal {
     accent: accent;
 }
 
+/* Flex grow/shrink come from the native Panel fallback (grow 0, shrink 1).
+   Declaring them here would count as authored and stop panels inside a
+   scrolling parent from keeping their content height. */
 Panel {
-    flex-grow: 0;
-    flex-shrink: 1;
     min-width: 0;
     min-height: 0;
 }
@@ -110,10 +111,12 @@ TreeNode {
     color: text;
 }
 
+/* No default `color`: badge text picks black or white for contrast against
+   its level fill. A theme `text` color is unreadable on bright fills in the
+   dark theme and on deep fills in the light theme. */
 Badge,
 Tag {
     border-radius: 999px;
-    color: text;
 }
 
 SmallButton {

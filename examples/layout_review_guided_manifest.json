@@ -1,0 +1,12 @@
+[
+  {
+    "id": "layout-review-guided",
+    "name": "Layout review with explicit sizing overrides",
+    "script": "examples/layout_review_demo.py",
+    "args": ["--guided", "--stress-toolbar"],
+    "category": "layout",
+    "sizes": [[1100, 780], [390, 720]],
+    "features": ["FlowLayout shrink", "GridLayout alignment", "ScrollArea sizing"],
+    "manual": true
+  }
+]

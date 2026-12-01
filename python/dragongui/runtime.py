@@ -840,7 +840,7 @@ class AppHandle:
             warnings.warn(queue_growth_warning, RuntimeWarning, stacklevel=2)
 
     def enqueue_set_prop(self, widget_id: str, prop: str, value: object) -> None:
-        if self._collect_update_batch_prop(widget_id, prop, value):
+        if prop != "clear_trail" and self._collect_update_batch_prop(widget_id, prop, value):
             return
         self._send_or_queue_native("enqueue_set_prop", widget_id, prop, value)
 

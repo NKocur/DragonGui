@@ -249,6 +249,27 @@ impl Default for RangeHistogramProp {
 }
 
 #[derive(Debug, Clone)]
+pub struct AttitudeSphereProp {
+    pub pitch: f32,
+    pub roll: f32,
+    pub yaw: f32,
+    pub show_grid: bool,
+    pub show_heading: bool,
+    pub show_readout: bool,
+    pub high_quality_grid: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranslationTraceProp {
+    pub x: f32,
+    pub y: f32,
+    pub range_m: f32,
+    pub ring_step_m: f32,
+    pub trail_points: usize,
+    pub trail: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone)]
 pub struct AccelerationBarsProp {
     pub x: f32,
     pub y: f32,
@@ -893,6 +914,89 @@ fn parse_range_histogram_props(props: &serde_json::Value) -> RangeHistogramProp 
     }
 }
 
+fn parse_attitude_sphere_props(props: &serde_json::Value) -> AttitudeSphereProp {
+    let angle = |name: &str| {
+        props
+            .get(name)
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0)
+    };
+    AttitudeSphereProp {
+        pitch: angle("pitch"),
+        roll: angle("roll"),
+        yaw: angle("yaw"),
+        show_grid: props
+            .get("show_grid")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        show_heading: props
+            .get("show_heading")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        show_readout: props
+            .get("show_readout")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        high_quality_grid: props.get("grid_quality").and_then(Value::as_str) == Some("high"),
+    }
+}
+
+fn parse_translation_trace_props(props: &serde_json::Value) -> TranslationTraceProp {
+    let finite = |name: &str, default: f32| {
+        props
+            .get(name)
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .unwrap_or(default)
+    };
+    let x = finite("x", 0.0);
+    let y = finite("y", 0.0);
+    let range_m = finite("range_m", 12.0).max(0.5);
+    let ring_step_m = finite("ring_step_m", 2.0).max(0.25);
+    let trail_points = props
+        .get("trail_points")
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1, 512) as usize)
+        .unwrap_or(80);
+    let mut trail = props
+        .get("trail")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let pair = item.as_array()?;
+                    let x = pair.first()?.as_f64()? as f32;
+                    let y = pair.get(1)?.as_f64()? as f32;
+                    if x.is_finite() && y.is_finite() {
+                        Some([x, y])
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if trail.is_empty() {
+        trail.push([x, y]);
+    }
+    if trail.len() > trail_points {
+        let drop_count = trail.len() - trail_points;
+        trail.drain(0..drop_count);
+    }
+    TranslationTraceProp {
+        x,
+        y,
+        range_m,
+        ring_step_m,
+        trail_points,
+        trail,
+    }
+}
+
 fn parse_acceleration_bars_props(props: &serde_json::Value) -> AccelerationBarsProp {
     let value = |name: &str, fallback: f32| {
         props
@@ -1422,6 +1526,8 @@ pub enum WidgetKind {
     PieChart,
     Histogram,
     RangeHistogram,
+    AttitudeSphere,
+    TranslationTrace,
     AccelerationBars,
     BarChart,
     Heatmap,
@@ -1494,6 +1600,8 @@ pub(crate) const ALL_WIDGET_KINDS: &[WidgetKind] = &[
     WidgetKind::PieChart,
     WidgetKind::Histogram,
     WidgetKind::RangeHistogram,
+    WidgetKind::AttitudeSphere,
+    WidgetKind::TranslationTrace,
     WidgetKind::AccelerationBars,
     WidgetKind::BarChart,
     WidgetKind::Heatmap,
@@ -1567,6 +1675,8 @@ impl WidgetKind {
             "pie_chart" => WidgetKind::PieChart,
             "histogram" => WidgetKind::Histogram,
             "range_histogram" => WidgetKind::RangeHistogram,
+            "attitude_sphere" => WidgetKind::AttitudeSphere,
+            "translation_trace" => WidgetKind::TranslationTrace,
             "acceleration_bars" => WidgetKind::AccelerationBars,
             "bar_chart" => WidgetKind::BarChart,
             "heatmap" => WidgetKind::Heatmap,
@@ -1752,6 +1862,8 @@ pub struct NodeProps {
     pub histogram: HistogramProp,
     /// Compact histogram and interactive selected range.
     pub range_histogram: RangeHistogramProp,
+    pub attitude_sphere: Option<AttitudeSphereProp>,
+    pub translation_trace: Option<Box<TranslationTraceProp>>,
     /// Three-axis centered telemetry bars.
     pub acceleration_bars: AccelerationBarsProp,
     /// BarChart categorical startup data and chrome props.
@@ -2392,6 +2504,10 @@ fn parse_props(kind: &WidgetKind, props: &serde_json::Value) -> NodeProps {
     } else {
         RangeHistogramProp::default()
     };
+    let attitude_sphere =
+        matches!(kind, WidgetKind::AttitudeSphere).then(|| parse_attitude_sphere_props(props));
+    let translation_trace = matches!(kind, WidgetKind::TranslationTrace)
+        .then(|| Box::new(parse_translation_trace_props(props)));
     let acceleration_bars = if matches!(kind, WidgetKind::AccelerationBars) {
         parse_acceleration_bars_props(props)
     } else {
@@ -2764,6 +2880,8 @@ fn parse_props(kind: &WidgetKind, props: &serde_json::Value) -> NodeProps {
         pie_chart,
         histogram,
         range_histogram,
+        attitude_sphere,
+        translation_trace,
         acceleration_bars,
         bar_chart,
         heatmap,

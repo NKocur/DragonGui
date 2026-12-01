@@ -435,6 +435,65 @@ fn fs_main(in: VertOut) -> @location(0) vec4<f32> {
     let shape_inset = max(in.params.y, 0.0);
     let shape_half_size = max(in.half_size - vec2<f32>(shape_inset, shape_inset), vec2<f32>(0.5, 0.5));
     let p = in.local_px - in.half_size; // centered coords
+    // IMU attitude sphere with a rotated horizon and optional latitude/longitude grid.
+    if (in.params.w > 6.5 && in.params.w < 7.5) {
+        let radius = min(in.half_size.x, in.half_size.y);
+        let n = p / max(radius, 0.001);
+        let dist = length(n);
+        if (dist > 1.0) {
+            discard;
+        }
+
+        let cr = in.gradient_stops2.x;
+        let sr = in.gradient_stops2.y;
+        let body = vec2<f32>(
+            n.x * cr - n.y * sr,
+            n.x * sr + n.y * cr,
+        );
+        let z = sqrt(max(1.0 - dist * dist, 0.0));
+        let cp = in.gradient_stops2.z;
+        let sp = in.gradient_stops2.w;
+        let sphere_p = vec3<f32>(
+            body.x,
+            body.y * cp - z * sp,
+            body.y * sp + z * cp,
+        );
+        let horizon = sphere_p.y;
+        let blend = smoothstep(-0.018, 0.018, horizon);
+        var color = mix(in.color, in.color2, blend);
+
+        if (in.paint.x > 1.5) {
+            let lat = asin(clamp(sphere_p.y, -1.0, 1.0));
+            let lon = atan2(sphere_p.x, sphere_p.z);
+            let lat_band = abs(fract((lat + 8.0) / 0.42) - 0.5) * 0.42;
+            let lon_band = abs(fract((lon + 8.0) / 0.52) - 0.5) * 0.52;
+            let rim_fade = 1.0 - smoothstep(0.86, 0.99, dist);
+            let grid = (1.0 - smoothstep(0.008, 0.016, min(lat_band, lon_band))) * rim_fade;
+            color = mix(color, in.color3, grid * 0.16);
+        } else if (in.paint.x > 0.5) {
+            let lat_band = abs(fract((sphere_p.y + 4.0) / 0.22) - 0.5) * 0.22;
+            let meridian_a = min(abs(sphere_p.x), abs(sphere_p.z));
+            let meridian_b = min(
+                abs((sphere_p.x + sphere_p.z) * 0.70710678),
+                abs((sphere_p.x - sphere_p.z) * 0.70710678),
+            );
+            let rim_fade = 1.0 - smoothstep(0.84, 0.98, dist);
+            let grid = (1.0 - smoothstep(0.006, 0.014, min(lat_band, min(meridian_a, meridian_b)))) * rim_fade;
+            color = mix(color, in.color3, grid * 0.15);
+        }
+
+        let horizon_line = 1.0 - smoothstep(0.010, 0.030, abs(horizon));
+        color = mix(color, in.color3, horizon_line * 0.36);
+        let rim = smoothstep(0.82, 1.0, dist);
+        let shade = 0.74 + 0.26 * clamp(1.0 - dist * 0.72 - n.x * 0.10 - n.y * 0.18, 0.0, 1.0);
+        color = vec4<f32>(color.rgb * shade, color.a);
+        color = mix(color, in.color5, rim * 0.72);
+        let alpha = (1.0 - smoothstep(0.985, 1.0, dist)) * color.a;
+        if (alpha < 0.001) {
+            discard;
+        }
+        return vec4<f32>(color.rgb, alpha);
+    }
     if (in.params.w > 5.5 && in.params.w < 6.5) {
         let shape_sdf = rounded_rect_sdf(p, shape_half_size, in.radii);
         let shape_mask = 1.0 - smoothstep(0.0, 1.0, shape_sdf);

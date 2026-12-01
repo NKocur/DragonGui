@@ -323,6 +323,22 @@
       "parts": {}
     },
     {
+      "public_type": "AttitudeSphere",
+      "native_kind": "attitude_sphere",
+      "python_kind": "attitude_sphere",
+      "css_type_chain": ["AttitudeSphere", "Widget"],
+      "states_profile": "interactive",
+      "parts": {}
+    },
+    {
+      "public_type": "TranslationTrace",
+      "native_kind": "translation_trace",
+      "python_kind": "translation_trace",
+      "css_type_chain": ["TranslationTrace", "Widget"],
+      "states_profile": "interactive",
+      "parts": {}
+    },
+    {
       "public_type": "LoadingSpinner",
       "native_kind": "loading_spinner",
       "python_kind": "loading_spinner",

@@ -2811,6 +2811,40 @@ def test_range_histogram_serializes_and_updates_live_selection_and_bins() -> Non
         dg.RangeHistogram([0, 1], [1, 2], range_min=0, range_max=1, parent=None)
 
 
+def test_imu_widgets_serialize_and_send_atomic_live_samples() -> None:
+    from unittest.mock import Mock
+
+    sphere = dg.AttitudeSphere(pitch=10, yaw=30, show_readout=True, parent=None)
+    trace = dg.TranslationTrace(x=1, y=2, trail_points=3, size=120, parent=None)
+    assert sphere.to_dict()["type"] == "attitude_sphere"
+    assert sphere.props()["show_readout"]
+    assert trace.to_dict()["type"] == "translation_trace"
+    assert trace.props()["width"] == trace.props()["height"] == 120
+
+    sender = Mock()
+    handle = AppHandle()
+    handle._bind_native_sender(sender)
+    sphere._bind_live(handle.widget_handle(sphere.id))
+    trace._bind_live(handle.widget_handle(trace.id))
+    sphere.set_orientation(roll=20)
+    sender.enqueue_set_prop.assert_called_with(sphere.id, "attitude_orientation", (10, 20, 30))
+    sphere.set_chrome(grid_quality="high")
+    assert sphere.props()["grid_quality"] == "high"
+    trace.set_position(3, 4)
+    sender.enqueue_set_prop.assert_called_with(trace.id, "translation_position", (3, 4))
+    trace.clear_trail()
+    sender.enqueue_set_prop.assert_called_with(trace.id, "clear_trail", True)
+    trace.set_range(8)
+    sender.enqueue_set_prop.assert_called_with(trace.id, "range_m", 8)
+
+    with pytest.raises(ValueError):
+        sphere.set_orientation(pitch=45, yaw=float("nan"))
+    with pytest.raises(ValueError):
+        trace.set_position(5, float("inf"))
+    assert sphere.pitch == 10
+    assert (trace.x, trace.y) == (3, 4)
+
+
 def test_acceleration_bars_serializes_and_updates_live_values() -> None:
     class Sender:
         def __init__(self) -> None:
@@ -6144,7 +6178,7 @@ def test_m5_theme_and_mutable_control_props_serialize() -> None:
 
     document = app.document(win)
 
-    assert document["theme"]["background"] == "#f6f7fb"
+    assert document["theme"]["background"] == "#f3f5f9"
     assert document["theme"]["accent"] == "#0055ff"
     assert document["theme"]["spacing"] == 10.0
     assert document["theme"]["font_size"] == 14.0

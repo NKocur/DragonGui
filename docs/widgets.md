@@ -140,6 +140,8 @@ same retained registry. See `examples/icon_theme_demo.py`.
 | Widget | Features |
 | --- | --- |
 | `Image(path, fit="contain", width=None, height=None)` | Image widget. `fit` may be `contain`, `cover`, or `stretch`; width/height must be positive when supplied. Supports `set_path()`, `reload()`, and `set_fit()`. |
+| `AttitudeSphere(pitch=0, roll=0, yaw=0)` | IMU orientation in degrees with an optional heading, grid, and numeric readout. Use `set_orientation()` to update any angles. |
+| `TranslationTrace(x=0, y=0, range_m=12, ring_step_m=2, trail_points=80)` | XY position in meters with distance rings and a bounded trail. Update with `set_position(x, y)` and reset history with `clear_trail()`. |
 | `Histogram(data, value=None, bins=30, bin_edges=None, range=None, mode="count", cumulative=False)` | Static single-series histogram. Filters non-finite values, supports integer bins or explicit bin edges, and serializes pre-binned edges/counts for native rendering. Modes are `count`, `density`, `probability`, and `percent`. Supports axis/tick labels and optional toolbar buttons for fit, pan, wheel zoom, box zoom, grid, and axes. |
 | `PieChart(data=None, labels=None, values=None, category=None, value=None, aggregate="count", donut=False)` | Categorical pie/donut chart. Accepts direct labels/values or frame-backed category aggregation. Supports top-N grouping, custom colors, legend placement, slice labels, donut center text, and optional chart toolbar chrome. Use `set_data()`, `set_frame_data()`, and presentation setters such as `set_donut()`, `set_center_text()`, `set_toolbar_visible()`, and `set_legend_position()` for live updates. Supports `PieChart::label`. |
 | `Scatter3D(frame, x, y, z, colormap="viridis", rendering="exact", on_pick=None)` | GPU scatter plot. Compact 2D sources support `rendering="decimated"`, which deterministically keeps one authored point near each 256×256 cell center plus missing extrema, and `rendering="density"`, a cached count-weighted centroid grid. A 128×128 exact-row candidate index is deferred until settled viewport refinement. After a 150 ms debounce, visible-window work runs in the background; only the latest camera/source revision is uploaded and superseded requests are coalesced. `adaptive` uses density from 300k visible rows and exact visible points at or below 200k, with hysteresis between; returning to full bounds reuses cached density immediately. Explicit density and decimated modes remain fixed. The density cache is bounded to 16 entries and 64 MiB. Unsupported 3D derived requests fall back observably to exact rendering. Emits `ScatterPick` callbacks for point clicks. Supports `set_points(..., fit=True)` when replacing the scene, `create_live_frame(mode="primary")` for retained full-frame sensor replacement, `live.replace_prepared(...)` for GUI-callback prepared frames, `live.enqueue_prepared(...)` for producer-thread latest-frame streams, plus `set_rendering()`, `set_colormap()`, `set_auto_point_size()`, `set_lod()`, `set_interactive_render_scale()`, `set_auto_quality()`, `show_grid()`, and `set_grid_options(sticky=True, all_edges=False)` for live updates. |
@@ -221,6 +223,7 @@ Global generated-content hooks: `::before`, `::after` (text renderer).
 | --- | --- | --- |
 | `AccelerationBars` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `ArrowButton` | `:hover`, `:active`, `:focus`, `:disabled` | `icon` (paint) |
+| `AttitudeSphere` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `BarChart` | `:hover`, `:active`, `:focus`, `:disabled` | `label` (text), `value-label` (text) |
 | `Button` | `:hover`, `:active`, `:focus`, `:disabled` | `badge` (paint) |
 | `Checkbox` | `:hover`, `:active`, `:focus`, `:disabled`, `:checked` | `box` (paint), `indicator` (paint), `row` (paint), `label` (text) |
@@ -260,6 +263,7 @@ Global generated-content hooks: `::before`, `::after` (text renderer).
 | `Tab` | `:hover`, `:active`, `:focus`, `:disabled`, `:selected` | `accent` (paint), `badge` (paint), `tab` (paint) |
 | `Tabs` | `:hover`, `:active`, `:focus`, `:disabled` | `header` (paint) |
 | `ToggleSwitch` | `:hover`, `:active`, `:focus`, `:disabled`, `:checked` | `row` (paint), `thumb` (paint), `track` (paint), `label` (text) |
+| `TranslationTrace` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `TreeNode` | `:hover`, `:active`, `:focus`, `:disabled`, `:open`, `:expanded`, `:collapsed` | `guide` (paint), `indicator` (paint), `row` (paint), `label` (text) |
 | `VLayout` | `:hover`, `:active`, `:focus`, `:disabled` | `scrollbar-thumb` (paint), `scrollbar-track` (paint) |
 | `Window` | `:hover`, `:active`, `:focus`, `:disabled` | `close` (forwarded), `maximize` (forwarded), `minimize` (forwarded), `title` (forwarded), `titlebar` (forwarded), `resize-border` (structural) |

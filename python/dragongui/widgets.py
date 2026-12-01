@@ -1775,7 +1775,7 @@ def _paint_color_value(value: PaintColor | None, name: str) -> object | None:
     raise TypeError(f"{name} must be a color string or RGB/RGBA sequence")
 
 
-def _paint_finite(value: int | float, name: str) -> float:
+def _finite_value(value: int | float, name: str) -> float:
     value_f = float(value)
     if not math.isfinite(value_f):
         raise ValueError(f"{name} must be finite")
@@ -1783,7 +1783,7 @@ def _paint_finite(value: int | float, name: str) -> float:
 
 
 def _paint_non_negative(value: int | float, name: str) -> float:
-    value_f = _paint_finite(value, name)
+    value_f = _finite_value(value, name)
     if value_f < 0:
         raise ValueError(f"{name} must be non-negative")
     return value_f
@@ -1811,8 +1811,8 @@ class PaintContext:
     ) -> None:
         command: dict[str, object] = {
             "cmd": "rect",
-            "x": _paint_finite(x, "x"),
-            "y": _paint_finite(y, "y"),
+            "x": _finite_value(x, "x"),
+            "y": _finite_value(y, "y"),
             "w": _paint_non_negative(width, "width"),
             "h": _paint_non_negative(height, "height"),
             "radius": _paint_non_negative(radius, "radius"),
@@ -1860,10 +1860,10 @@ class PaintContext:
         self._commands.append(
             {
                 "cmd": "line",
-                "x1": _paint_finite(x1, "x1"),
-                "y1": _paint_finite(y1, "y1"),
-                "x2": _paint_finite(x2, "x2"),
-                "y2": _paint_finite(y2, "y2"),
+                "x1": _finite_value(x1, "x1"),
+                "y1": _finite_value(y1, "y1"),
+                "x2": _finite_value(x2, "x2"),
+                "y2": _finite_value(y2, "y2"),
                 "stroke": _paint_color_value(stroke, "stroke"),
                 "stroke_width": _positive_finite_value(width, "width"),
             }
@@ -1886,8 +1886,8 @@ class PaintContext:
                 raise ValueError(f"point {index} must have exactly two values")
             clean_points.append(
                 [
-                    _paint_finite(point[0], f"point {index} x"),
-                    _paint_finite(point[1], f"point {index} y"),
+                    _finite_value(point[0], f"point {index} x"),
+                    _finite_value(point[1], f"point {index} y"),
                 ]
             )
         self._commands.append(
@@ -1911,8 +1911,8 @@ class PaintContext:
     ) -> None:
         command: dict[str, object] = {
             "cmd": "circle",
-            "cx": _paint_finite(cx, "cx"),
-            "cy": _paint_finite(cy, "cy"),
+            "cx": _finite_value(cx, "cx"),
+            "cy": _finite_value(cy, "cy"),
             "r": _paint_non_negative(radius, "radius"),
         }
         if fill is not None:
@@ -1938,8 +1938,8 @@ class PaintContext:
             raise ValueError("align must be 'left', 'center', or 'right'")
         command: dict[str, object] = {
             "cmd": "text",
-            "x": _paint_finite(x, "x"),
-            "y": _paint_finite(y, "y"),
+            "x": _finite_value(x, "x"),
+            "y": _finite_value(y, "y"),
             "text": str(text),
             "fill": _paint_color_value(fill, "fill"),
             "align": align_value,
@@ -1972,8 +1972,8 @@ class PaintContext:
             {
                 "cmd": "image",
                 "path": path_text,
-                "x": _paint_finite(x, "x"),
-                "y": _paint_finite(y, "y"),
+                "x": _finite_value(x, "x"),
+                "y": _finite_value(y, "y"),
                 "w": _paint_non_negative(width, "width"),
                 "h": _paint_non_negative(height, "height"),
                 "fit": fit_value,
@@ -2965,6 +2965,10 @@ class FlowLayout(Container):
     pixels and may be overridden by CSS class rules. ``align`` controls
     horizontal distribution across each row and accepts ``"start"``,
     ``"center"``, or ``"end"``.
+
+    In a vertical flex parent, an auto-height flow preserves its wrapped row
+    height instead of shrinking into adjacent content. Explicit sizing,
+    bounded overflow, and authored ``flex_shrink`` styles remain available.
     """
 
     kind = "flow_layout"
@@ -9987,6 +9991,167 @@ class LinePlot(Widget):
             "window_size": self.window_size,
             "max_points": self.max_points,
             "series": series_items,
+        }
+
+
+class AttitudeSphere(Widget):
+    """Lightweight IMU orientation sphere driven by pitch, roll, and yaw degrees."""
+
+    kind = "attitude_sphere"
+
+    def __init__(
+        self,
+        *,
+        pitch: int | float = 0.0,
+        roll: int | float = 0.0,
+        yaw: int | float = 0.0,
+        show_grid: bool = True,
+        show_heading: bool = True,
+        show_readout: bool = False,
+        grid_quality: str = "fast",
+        size: int | float | None = 180,
+        width: int | float | None = None,
+        height: int | float | None = None,
+        id: str | None = None,
+        key: str | None = None,
+        class_: str | None = None,
+        style: Mapping[str, object] | None = None,
+        tooltip: str | None = None,
+        parent: Container | None | object = _AUTO_PARENT,
+    ) -> None:
+        self.pitch = _finite_value(pitch, "AttitudeSphere pitch")
+        self.roll = _finite_value(roll, "AttitudeSphere roll")
+        self.yaw = _finite_value(yaw, "AttitudeSphere yaw")
+        self.show_grid = bool(show_grid)
+        self.show_heading = bool(show_heading)
+        self.show_readout = bool(show_readout)
+        if grid_quality not in {"fast", "high"}:
+            raise ValueError("AttitudeSphere grid_quality must be 'fast' or 'high'")
+        self.grid_quality = grid_quality
+        self.width = _positive_finite_value(
+            width if width is not None else size, "AttitudeSphere width"
+        )
+        self.height = _positive_finite_value(
+            height if height is not None else size, "AttitudeSphere height"
+        )
+        super().__init__(id=id, key=key, class_=class_, style=style, tooltip=tooltip, parent=parent)
+
+    def set_orientation(
+        self,
+        *,
+        pitch: int | float | None = None,
+        roll: int | float | None = None,
+        yaw: int | float | None = None,
+    ) -> None:
+        pitch = self.pitch if pitch is None else _finite_value(pitch, "AttitudeSphere pitch")
+        roll = self.roll if roll is None else _finite_value(roll, "AttitudeSphere roll")
+        yaw = self.yaw if yaw is None else _finite_value(yaw, "AttitudeSphere yaw")
+        self.pitch, self.roll, self.yaw = pitch, roll, yaw
+        if (handle := self._live()) is not None:
+            handle.enqueue_set_prop("attitude_orientation", (pitch, roll, yaw))
+
+    def set_pitch_roll_yaw(self, pitch: int | float, roll: int | float, yaw: int | float) -> None:
+        self.set_orientation(pitch=pitch, roll=roll, yaw=yaw)
+
+    def set_chrome(
+        self,
+        *,
+        show_grid: bool | None = None,
+        show_heading: bool | None = None,
+        show_readout: bool | None = None,
+        grid_quality: str | None = None,
+    ) -> None:
+        if grid_quality is not None and grid_quality not in {"fast", "high"}:
+            raise ValueError("AttitudeSphere grid_quality must be 'fast' or 'high'")
+        if show_grid is not None:
+            self.show_grid = bool(show_grid)
+        if show_heading is not None:
+            self.show_heading = bool(show_heading)
+        if show_readout is not None:
+            self.show_readout = bool(show_readout)
+        if grid_quality is not None:
+            self.grid_quality = grid_quality
+        if (handle := self._live()) is not None:
+            handle.enqueue_set_prop("show_grid", self.show_grid)
+            handle.enqueue_set_prop("show_heading", self.show_heading)
+            handle.enqueue_set_prop("show_readout", self.show_readout)
+            handle.enqueue_set_prop("grid_quality", self.grid_quality)
+
+    def props(self) -> dict[str, Any]:
+        return {
+            "pitch": self.pitch,
+            "roll": self.roll,
+            "yaw": self.yaw,
+            "show_grid": self.show_grid,
+            "show_heading": self.show_heading,
+            "show_readout": self.show_readout,
+            "grid_quality": self.grid_quality,
+            "width": self.width,
+            "height": self.height,
+        }
+
+
+class TranslationTrace(Widget):
+    """Lightweight 2D translational movement trace for IMU-integrated position."""
+
+    kind = "translation_trace"
+
+    def __init__(
+        self,
+        *,
+        x: int | float = 0.0,
+        y: int | float = 0.0,
+        range_m: int | float = 12.0,
+        ring_step_m: int | float = 2.0,
+        trail_points: int = 80,
+        size: int | float | None = 180,
+        width: int | float | None = None,
+        height: int | float | None = None,
+        id: str | None = None,
+        key: str | None = None,
+        class_: str | None = None,
+        style: Mapping[str, object] | None = None,
+        tooltip: str | None = None,
+        parent: Container | None | object = _AUTO_PARENT,
+    ) -> None:
+        self.x = _finite_value(x, "TranslationTrace x")
+        self.y = _finite_value(y, "TranslationTrace y")
+        self.range_m = max(0.5, _finite_value(range_m, "TranslationTrace range_m"))
+        self.ring_step_m = max(0.25, _finite_value(ring_step_m, "TranslationTrace ring_step_m"))
+        self.trail_points = max(1, min(512, int(trail_points)))
+        self.width = _positive_finite_value(
+            width if width is not None else size, "TranslationTrace width"
+        )
+        self.height = _positive_finite_value(
+            height if height is not None else size, "TranslationTrace height"
+        )
+        super().__init__(id=id, key=key, class_=class_, style=style, tooltip=tooltip, parent=parent)
+
+    def set_position(self, x: int | float, y: int | float) -> None:
+        x = _finite_value(x, "TranslationTrace x")
+        y = _finite_value(y, "TranslationTrace y")
+        self.x, self.y = x, y
+        if (handle := self._live()) is not None:
+            handle.enqueue_set_prop("translation_position", (self.x, self.y))
+
+    def clear_trail(self) -> None:
+        if (handle := self._live()) is not None:
+            handle.enqueue_set_prop("clear_trail", True)
+
+    def set_range(self, range_m: int | float) -> None:
+        self.range_m = max(0.5, _finite_value(range_m, "TranslationTrace range_m"))
+        if (handle := self._live()) is not None:
+            handle.enqueue_set_prop("range_m", self.range_m)
+
+    def props(self) -> dict[str, Any]:
+        return {
+            "x": self.x,
+            "y": self.y,
+            "range_m": self.range_m,
+            "ring_step_m": self.ring_step_m,
+            "trail_points": self.trail_points,
+            "width": self.width,
+            "height": self.height,
         }
 
 

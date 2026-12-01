@@ -71,6 +71,8 @@ from .terminal import Terminal, TerminalEvent
 from .vdom import Patch, ResourceRef, VNode
 from .widgets import (
     AccelerationBars,
+    AttitudeSphere,
+    TranslationTrace,
     Badge,
     ArrowButton,
     AppShell,
@@ -200,6 +202,8 @@ def unlink_cameras(*scatters: "Scatter3D") -> None:
 
 __all__ = [
     "AccelerationBars",
+    "AttitudeSphere",
+    "TranslationTrace",
     "App",
     "AgentEnvelopeParseEvent",
     "AgentEnvelopeParser",
@@ -383,6 +387,6 @@ __all__ = [
     "thread_role",
 ]
 
-__version__ = "1.0.6"
+__version__ = "1.1.0"
 
 

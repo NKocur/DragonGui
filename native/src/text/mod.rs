@@ -737,7 +737,16 @@ impl TextRendererDg {
         let atlas_viewport_t0 = std::time::Instant::now();
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
-        let mut atlas = TextAtlas::new(device, queue, &cache, surface_format);
+        // `Accurate` linearizes glyph colors for an sRGB target; on the
+        // preferred non-sRGB swapchain `Web` passes CSS colors through like
+        // the rect pipeline, so text and surfaces share one color space.
+        let color_mode = if surface_format.is_srgb() {
+            glyphon::ColorMode::Accurate
+        } else {
+            glyphon::ColorMode::Web
+        };
+        let mut atlas =
+            TextAtlas::with_color_mode(device, queue, &cache, surface_format, color_mode);
         let atlas_viewport_ms = atlas_viewport_t0.elapsed().as_secs_f64() * 1000.0;
         let base_renderer_t0 = std::time::Instant::now();
         let renderer = TextRenderer::new(
@@ -2573,6 +2582,8 @@ fn collect_text(
         .unwrap_or_else(|| {
             if matches!(node.kind, WidgetKind::Badge | WidgetKind::Tag) {
                 badge_font_size_lp(&node.style, theme) * sf
+            } else if node.kind == WidgetKind::AttitudeSphere {
+                node.style.text.font_size.unwrap_or(11.0).max(8.0) * sf
             } else if node.kind == WidgetKind::IconButton {
                 (theme.font_size + 2.0).max(14.0) * sf
             } else {
@@ -2635,6 +2646,7 @@ fn collect_text(
             | WidgetKind::NumberInput
             | WidgetKind::DragNumber
             | WidgetKind::ProgressBar
+            | WidgetKind::AttitudeSphere
             | WidgetKind::AccelerationBars
             | WidgetKind::RangeHistogram
             | WidgetKind::LoadingSpinner
@@ -2665,9 +2677,21 @@ fn collect_text(
             }
         }
 
-        if let (Some((text, placeholder)), Some(r)) =
-            (display_text(node, state), layout.rects.get(&node.id))
-        {
+        let readout = node
+            .props
+            .attitude_sphere
+            .as_ref()
+            .filter(|s| s.show_readout)
+            .map(|s| {
+                let yaw = s.yaw.rem_euclid(360.0).round() as i32 % 360;
+                format!("P {:+.0}  R {:+.0}  Y {:03}", s.pitch, s.roll, yaw)
+            });
+        let display = if node.kind == WidgetKind::AttitudeSphere {
+            readout.as_deref().map(|text| (text, false))
+        } else {
+            display_text(node, state)
+        };
+        if let (Some((text, placeholder)), Some(r)) = (display, layout.rects.get(&node.id)) {
             let nav_icon = (node.kind == WidgetKind::NavItem)
                 .then(|| {
                     node.props
@@ -2962,6 +2986,18 @@ fn collect_text(
                             r.y + r.h,
                         )
                     }
+                    WidgetKind::AttitudeSphere => {
+                        let band = (20.0 * sf).min(r.h * 0.22).max(14.0);
+                        let top = r.y + r.h - band;
+                        (
+                            r.x,
+                            top + ((band - line_height) * 0.5).max(0.0),
+                            r.x,
+                            top,
+                            r.x + r.w,
+                            r.y + r.h,
+                        )
+                    }
                     WidgetKind::AccelerationBars | WidgetKind::RangeHistogram => (
                         r.x + pad,
                         r.y + pad,
@@ -3118,6 +3154,7 @@ fn collect_text(
                     WidgetKind::Button
                         | WidgetKind::SmallButton
                         | WidgetKind::IconButton
+                        | WidgetKind::AttitudeSphere
                         | WidgetKind::ProgressBar
                         | WidgetKind::Badge
                         | WidgetKind::Tag
@@ -3800,6 +3837,8 @@ fn widget_kind_name(kind: WidgetKind) -> &'static str {
         WidgetKind::PieChart => "pie_chart",
         WidgetKind::Histogram => "histogram",
         WidgetKind::RangeHistogram => "range_histogram",
+        WidgetKind::AttitudeSphere => "attitude_sphere",
+        WidgetKind::TranslationTrace => "translation_trace",
         WidgetKind::AccelerationBars => "acceleration_bars",
         WidgetKind::BarChart => "bar_chart",
         WidgetKind::Heatmap => "heatmap",
@@ -4190,13 +4229,21 @@ fn standalone_badge_text_color(node: &WidgetNode, state: &WidgetState, theme: &T
     if state.is_disabled(&node.id) {
         return glyph_color(theme.disabled);
     }
-    if let Some(color) = node
+    // A badge paints its own fill, so a text color inherited from an
+    // ancestor (usually the theme `text` color) says nothing about legibility
+    // on that fill. Only a color set on the badge itself overrides contrast.
+    let inherited_color = node
         .style
-        .text
-        .color
-        .as_ref()
-        .or(node.style.visual.foreground.as_ref())
-    {
+        .provenance
+        .get("color")
+        .and_then(|candidates| candidates.last())
+        .is_some_and(|candidate| candidate.origin == "inherited");
+    let own_color = if inherited_color {
+        None
+    } else {
+        node.style.text.color.as_ref()
+    };
+    if let Some(color) = own_color.or(node.style.visual.foreground.as_ref()) {
         return glyph_color(color.resolve(theme));
     }
     let fill = node
@@ -4695,13 +4742,31 @@ fn badge_reserved_width(
         .unwrap_or(0.0)
 }
 
+/// Pick near-black or white text for a filled badge, whichever has the higher
+/// WCAG contrast ratio against `bg` (sRGB-encoded).
 fn contrast_glyph_color(bg: [f32; 4]) -> Color {
-    let luminance = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
-    if luminance > 0.55 {
+    if prefers_dark_glyph(bg) {
         Color::rgba(20, 20, 24, 255)
     } else {
         Color::rgba(255, 255, 255, 255)
     }
+}
+
+fn prefers_dark_glyph(bg: [f32; 4]) -> bool {
+    fn linear(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let luminance = 0.2126 * linear(bg[0]) + 0.7152 * linear(bg[1]) + 0.0722 * linear(bg[2]);
+    // Relative luminance of rgb(20, 20, 24).
+    let dark = 0.0071;
+    let against_dark = (luminance + 0.05) / (dark + 0.05);
+    let against_white = 1.05 / (luminance + 0.05);
+    against_dark > against_white
 }
 
 fn collect_dropdown_overlay_text(
@@ -8962,6 +9027,71 @@ mod tests {
                 entry.clip
             );
         }
+    }
+
+    #[test]
+    fn badge_text_contrast_follows_wcag_for_theme_levels() {
+        let hex = |value: &str| crate::theme::parse_hex_color(value).unwrap();
+        // Bright dark-theme fills want dark text.
+        for fill in ["#45c48a", "#37c6d0", "#f4b84a", "#ff5f72"] {
+            assert!(prefers_dark_glyph(hex(fill)), "{fill} should use dark text");
+        }
+        // Deep light-theme fills want white text.
+        for fill in ["#137a4a", "#087ea4", "#cf2445"] {
+            assert!(
+                !prefers_dark_glyph(hex(fill)),
+                "{fill} should use white text"
+            );
+        }
+    }
+
+    #[test]
+    fn badge_text_ignores_inherited_color_but_honors_own_color() {
+        let mut theme = Theme::dark();
+        // Light-theme style: dark body text and a deep success fill.
+        theme.text = crate::theme::parse_hex_color("#171821").unwrap();
+        theme.success = crate::theme::parse_hex_color("#137a4a").unwrap();
+        let mut tree = crate::document::parse_widget_node(&serde_json::json!({
+            "id": "root",
+            "type": "window",
+            "children": [{
+                "id": "panel",
+                "type": "panel",
+                "children": [
+                    {"id": "plain", "type": "badge", "props": {"text": "ok", "level": "success"}},
+                    {"id": "custom", "type": "badge", "class": "custom",
+                     "props": {"text": "ok", "level": "success"}}
+                ]
+            }]
+        }))
+        .unwrap();
+        let mut store = StylesheetStore::default();
+        store.install_framework_defaults(&theme);
+        store
+            .set_stylesheet(
+                StylesheetOrigin::User,
+                "Panel { color: #171821; } Badge.custom { color: #ffcc00; }",
+            )
+            .unwrap();
+        crate::css_style::apply_stylesheets_to_tree(&mut tree, &mut store);
+        let state = WidgetState::default();
+        let panel = &tree.children[0];
+        assert!(
+            panel.children[0].style.text.color.is_some(),
+            "setup: badge should inherit the panel text color"
+        );
+
+        let plain = standalone_badge_text_color(&panel.children[0], &state, &theme);
+        assert_eq!(
+            plain,
+            Color::rgba(255, 255, 255, 255),
+            "inherited dark text must not win"
+        );
+        let custom = standalone_badge_text_color(&panel.children[1], &state, &theme);
+        assert_eq!(
+            custom,
+            glyph_color(crate::theme::parse_hex_color("#ffcc00").unwrap())
+        );
     }
 
     #[test]

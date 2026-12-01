@@ -3421,6 +3421,8 @@ pub fn widget_kind_from_css_type(name: &str) -> Option<WidgetKind> {
         "PieChart" => Some(WidgetKind::PieChart),
         "Histogram" => Some(WidgetKind::Histogram),
         "RangeHistogram" => Some(WidgetKind::RangeHistogram),
+        "AttitudeSphere" => Some(WidgetKind::AttitudeSphere),
+        "TranslationTrace" => Some(WidgetKind::TranslationTrace),
         "AccelerationBars" => Some(WidgetKind::AccelerationBars),
         "BarChart" => Some(WidgetKind::BarChart),
         "Heatmap" => Some(WidgetKind::Heatmap),
@@ -3494,6 +3496,8 @@ pub fn css_type_name(kind: WidgetKind) -> Option<&'static str> {
         WidgetKind::PieChart => Some("PieChart"),
         WidgetKind::Histogram => Some("Histogram"),
         WidgetKind::RangeHistogram => Some("RangeHistogram"),
+        WidgetKind::AttitudeSphere => Some("AttitudeSphere"),
+        WidgetKind::TranslationTrace => Some("TranslationTrace"),
         WidgetKind::AccelerationBars => Some("AccelerationBars"),
         WidgetKind::BarChart => Some("BarChart"),
         WidgetKind::Heatmap => Some("Heatmap"),
@@ -22340,7 +22344,7 @@ mod tests {
         );
         assert_eq!(
             flow.style.provenance["flex-shrink"][0].value,
-            Some(serde_json::json!(1.0))
+            Some(serde_json::json!(0.0))
         );
 
         store
@@ -24126,8 +24130,13 @@ mod tests {
         store.install_framework_defaults(&Theme::dark());
         apply_stylesheets_to_tree(&mut tree, &mut store);
 
-        assert_eq!(tree.children[0].style.layout.flex_grow, Some(0.0));
-        assert_eq!(tree.children[0].style.layout.flex_shrink, Some(1.0));
+        // Panel grow/shrink are owned by the native layout fallback (grow 0,
+        // shrink 1) rather than framework CSS, so a scrolling parent can still
+        // tell that the author left them unset and keep panel content height.
+        assert_eq!(tree.children[0].style.layout.flex_grow, None);
+        assert_eq!(tree.children[0].style.layout.flex_shrink, None);
+        assert_eq!(tree.children[0].style.layout.min_width, Some(0.0));
+        assert_eq!(tree.children[0].style.layout.min_height, Some(0.0));
         for index in [1, 2, 3] {
             assert_eq!(tree.children[index].style.layout.flex_grow, Some(0.0));
             assert_eq!(tree.children[index].style.layout.flex_shrink, Some(0.0));
@@ -24156,6 +24165,82 @@ mod tests {
         assert_eq!(tree.children[0].style.layout.flex_shrink, Some(0.0));
         assert_eq!(tree.children[2].style.layout.flex_shrink, Some(1.0));
         assert_eq!(tree.children[3].style.layout.flex_grow, Some(1.0));
+    }
+
+    #[test]
+    fn framework_styled_panels_and_tabs_keep_content_height_inside_scroll_body() {
+        // Regression: framework CSS used to declare `Panel { flex-shrink: 1 }`,
+        // which read as authored and disabled the scroll-parent protection,
+        // so stacked panels and tab strips were crushed instead of scrolling.
+        let mut rows = Vec::new();
+        for index in 0..6 {
+            rows.push(serde_json::json!({
+                "id": format!("row-{index}"),
+                "type": "panel",
+                "children": [
+                    {"id": format!("row-{index}-a"), "type": "label", "props": {"text": "Title"}},
+                    {"id": format!("row-{index}-b"), "type": "label", "props": {"text": "Body"}}
+                ]
+            }));
+        }
+        let mut body_children = vec![serde_json::json!({
+            "id": "tabs",
+            "type": "tabs",
+            "props": {"value": "a"},
+            "children": [{
+                "id": "tab-a",
+                "type": "tab",
+                "props": {"text": "A", "value": "a"},
+                "children": [{"id": "tab-a-label", "type": "label", "props": {"text": "Content"}}]
+            }]
+        })];
+        body_children.extend(rows);
+        let mut tree = crate::document::parse_widget_node(&serde_json::json!({
+            "id": "root",
+            "type": "window",
+            "children": [{
+                // A Panel scroller (not ScrollArea, whose children are always
+                // non-shrinking) exercises the authored-shrink check.
+                "id": "body",
+                "type": "panel",
+                "default_style": {
+                    "height": 200,
+                    "overflow_x": "hidden",
+                    "overflow_y": "auto",
+                    "gap": 8
+                },
+                "children": body_children
+            }]
+        }))
+        .unwrap();
+        let mut store = StylesheetStore::default();
+        store.install_framework_defaults(&Theme::dark());
+        apply_stylesheets_to_tree(&mut tree, &mut store);
+        let theme = Theme::dark();
+        let state = WidgetState::default();
+        let layout = compute_layout(&tree, 400.0, 200.0, 1.0, &theme, Some(&state));
+
+        let header = crate::style::tabs_header_height_for_style(
+            &tree.children[0].children[0].style,
+            &theme,
+            1.0,
+        );
+        let tabs = layout.rects["tabs"];
+        assert!(
+            tabs.h >= header + theme.control_height() - 0.5,
+            "tabs should reserve header and body height inside a scroller: {tabs:?}"
+        );
+        for index in 0..6 {
+            let row = layout.rects[&format!("row-{index}")];
+            assert!(
+                row.h >= theme.control_height() * 2.0,
+                "row-{index} should keep its content height: {row:?}"
+            );
+        }
+        assert!(
+            layout.scroll_max_y.get("body").copied().unwrap_or(0.0) > 0.0,
+            "content should overflow and scroll instead of shrinking"
+        );
     }
 
     #[test]

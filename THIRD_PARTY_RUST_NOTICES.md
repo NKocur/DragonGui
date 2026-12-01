@@ -4345,7 +4345,7 @@ Used by:
 - fastrand 2.5.0 — https://github.com/smol-rs/fastrand
 - find-msvc-tools 0.1.9 — https://github.com/rust-lang/cc-rs
 - flate2 1.1.9 — https://github.com/rust-lang/flate2-rs
-- form_urlencoded 1.2.2 — https://github.com/servo/rust-url
+- form_urlencoded 1.2.3 — https://github.com/servo/rust-url
 - futures-lite 2.6.1 — https://github.com/smol-rs/futures-lite
 - gethostname 1.1.0 — https://codeberg.org/swsnr/gethostname.rs.git
 - hashbrown 0.15.5 — https://github.com/rust-lang/hashbrown
@@ -4393,7 +4393,7 @@ Used by:
 - unicode-bidi 0.3.18 — https://github.com/servo/unicode-bidi
 - unicode-segmentation 1.13.3 — https://github.com/unicode-rs/unicode-segmentation
 - unicode-width 0.2.2 — https://github.com/unicode-rs/unicode-width
-- url 2.5.8 — https://github.com/servo/rust-url
+- url 2.5.9 — https://github.com/servo/rust-url
 - uuid 1.24.0 — https://github.com/uuid-rs/uuid
 - version_check 0.9.5 — https://github.com/SergioBenitez/version_check
 

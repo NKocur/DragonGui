@@ -18,7 +18,7 @@
       "widgets": [
         "HLayout", "VLayout", "GridLayout", "Splitter", "Pane", "Sidebar",
         "Pages", "Page", "PieChart", "Histogram", "RangeHistogram",
-        "AccelerationBars", "BarChart", "Heatmap",
+        "AccelerationBars", "AttitudeSphere", "TranslationTrace", "BarChart", "Heatmap",
         "LinePlot", "Scatter3D", "DataFrameTable"
       ],
       "role": "flexible-region",
@@ -38,7 +38,15 @@
       "overflow_y": "scroll"
     },
     {
-      "widgets": ["FlowLayout", "TreeView", "DragSource", "DropTarget", "Extension"],
+      "widgets": ["FlowLayout"],
+      "role": "wrapping-content-row",
+      "grow": 0.0,
+      "shrink": 0.0,
+      "min_width": 0.0,
+      "min_height": 0.0
+    },
+    {
+      "widgets": ["TreeView", "DragSource", "DropTarget", "Extension"],
       "role": "content-region",
       "grow": 0.0,
       "shrink": 1.0,

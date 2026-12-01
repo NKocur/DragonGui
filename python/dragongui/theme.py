@@ -16,18 +16,18 @@ class Theme:
     ``base_line_height``, which is a unitless multiplier.
     """
 
-    background: str = "#0a0f14"
-    surface: str = "#121922"
-    surface_alt: str = "#1d2833"
+    background: str = "#0b1016"
+    surface: str = "#141c26"
+    surface_alt: str = "#273443"
     text: str = "#f2f6f8"
-    muted_text: str = "#91a0ad"
+    muted_text: str = "#9eacb9"
     accent: str = "#37c6d0"
-    border: str = "#263543"
+    border: str = "#3a4b5d"
     danger: str = "#ff5f72"
     warning: str = "#f4b84a"
     success: str = "#45c48a"
     focus: str = "#7bdcff"
-    disabled: str = "#5d6a75"
+    disabled: str = "#6b7885"
     radius: float = 3.0
     spacing: float = 5.0
     font_size: float = 13.0
@@ -81,18 +81,18 @@ class Theme:
     def light(cls, **overrides: object) -> "Theme":
         """Return the built-in light theme, optionally overriding specific tokens."""
         values = {
-            "background": "#f6f7fb",
+            "background": "#f3f5f9",
             "surface": "#ffffff",
-            "surface_alt": "#e8eef5",
+            "surface_alt": "#e6ebf2",
             "text": "#171821",
-            "muted_text": "#5f6b7a",
+            "muted_text": "#596575",
             "accent": "#087ea4",
-            "border": "#cfd8e3",
+            "border": "#c2ccd8",
             "danger": "#cf2445",
             "warning": "#a86f00",
             "success": "#137a4a",
             "focus": "#0a86c8",
-            "disabled": "#aeb4c2",
+            "disabled": "#9aa2b0",
             "radius": 3.0,
             "spacing": 5.0,
             "font_size": 13.0,

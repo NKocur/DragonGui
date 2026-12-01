@@ -1,0 +1,15 @@
+[
+  {
+    "id": "layout-review-toolbar",
+    "name": "Compact acquisition toolbar",
+    "script": "examples/layout_review_demo.py",
+    "category": "layout",
+    "sizes": [[1100, 780], [390, 720], [320, 640]],
+    "features": ["FlowLayout", "Button", "responsive toolbar"],
+    "manual": true,
+    "states": [
+      {"name": "default"},
+      {"name": "started", "actions": ["click:#start", "wait:200", "assert-text:#metric-value-2=Acquiring"]}
+    ]
+  }
+]

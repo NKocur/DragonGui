@@ -1,0 +1,18 @@
+[
+  {
+    "id": "layout-review",
+    "name": "Instrument workspace layout review",
+    "script": "examples/layout_review_demo.py",
+    "args": ["--stress-toolbar"],
+    "category": "layout",
+    "sizes": [[1100, 780], [720, 700], [390, 720]],
+    "features": ["GridLayout", "FlowLayout", "Panel", "ScrollArea", "long text"],
+    "manual": true,
+    "resize_checkpoints": [[390, 720], [1100, 780]],
+    "states": [
+      {"name": "default"},
+      {"name": "scrolled", "actions": ["scroll:#main-scroll=0,2000", "wait:200"]},
+      {"name": "updated", "actions": ["click:#start", "wait:200", "assert-text:#metric-value-2=Acquiring"]}
+    ]
+  }
+]

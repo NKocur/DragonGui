@@ -7,7 +7,7 @@ from typing import Any, Iterable
 
 
 _HELP_SCHEMA_VERSION = 1
-_LIBRARY_VERSION_FALLBACK = "1.0.6"
+_LIBRARY_VERSION_FALLBACK = "1.1.0"
 
 
 def _library_version() -> str:
@@ -257,6 +257,8 @@ _CONTROL_WIDGETS = (
     "RangeSlider",
     "ProgressBar",
     "LimitsBar",
+    "AttitudeSphere",
+    "TranslationTrace",
     "AccelerationBars",
     "LoadingSpinner",
     "NumberInput",
@@ -444,6 +446,8 @@ _SECTION_NAME_OVERRIDES = {
     "LED": "led",
     "LinePlot": "line_plot",
     "LimitsBar": "limits_bar",
+    "AttitudeSphere": "attitude_sphere",
+    "TranslationTrace": "translation_trace",
     "AccelerationBars": "acceleration_bars",
     "RangeHistogram": "range_histogram",
     "LoadingSpinner": "loading_spinner",
@@ -532,6 +536,8 @@ _SYMBOL_NOTES = {
     "DataFrameTable": "Tabular data viewer with sort, selection, and live frame replacement support.",
     "LinePlot": "2D time-series and streaming line plot.",
     "LimitsBar": "Read-only telemetry display with ordered alarm zones and a live position marker.",
+    "AttitudeSphere": "Orientation sphere with pitch, roll, yaw, and an optional numeric readout.",
+    "TranslationTrace": "Two-dimensional position trail with distance rings in meters.",
     "AccelerationBars": "Compact signed X/Y/Z acceleration display centered around zero.",
     "RangeHistogram": "Compact histogram with draggable minimum and maximum selection handles.",
     "Scatter3D": "3D point cloud widget with packed data paths, camera controls, and live updates.",
@@ -707,6 +713,8 @@ _LIVE_METHOD_FAMILIES: dict[str, tuple[str, ...]] = {
     "DataFrameTable": ("set_frame",),
     "LinePlot": ("set_data", "append_points", "clear", "fit"),
     "LimitsBar": ("set_value", "set_limits"),
+    "AttitudeSphere": ("set_orientation", "set_pitch_roll_yaw", "set_chrome"),
+    "TranslationTrace": ("set_position", "set_range", "clear_trail"),
     "AccelerationBars": ("set_values", "set_range", "set_show_values"),
     "RangeHistogram": ("set_range", "set_bins"),
     "Scatter3D": (
@@ -2757,6 +2765,13 @@ Signature:
 
 Use `FlowLayout` when children should stay in a row while space allows and wrap
 instead of clipping when the panel narrows.
+
+In a vertical flex parent, an auto-height FlowLayout preserves the height of
+all wrapped rows by default, including beside a growing ScrollArea. Horizontal
+parents still allow it to shrink in width and wrap. Explicit height/max-height,
+flex-basis, and bounded overflow retain their sizing behavior; an authored
+`flex_shrink` overrides the default. Use bounded overflow when intentionally
+constraining the row height so children do not paint into adjacent content.
 
 Good fits:
 - Badges and tags.
@@ -4862,6 +4877,10 @@ Renderer tuning:
 
 When layout looks wrong, inspect the scroll owner, fixed sizes, `flex_grow`,
 wrapping containers, and whether an overlay is being inserted as normal content.
+The `normal-flow-descendant-overlap` diagnostic identifies a descendant that
+paints outside its owner's allocation into a sibling. It includes `subject_id`,
+`sibling_id`, and the visible `overlap` rectangle; clipped scroll contents and
+absolute/fixed overlay subtrees are excluded.
 """,
     )
     reference = _build_reference_sections()

@@ -3,6 +3,20 @@
 All notable changes to DragonGUI are documented here. The project follows
 [Semantic Versioning](https://semver.org/) from version 1.0.0 onward.
 
+## [1.1.0] - 2026-12-01
+
+### Added
+
+- `AttitudeSphere` displays pitch, roll, and yaw with an optional numeric readout.
+- `TranslationTrace` plots live XY positions with distance rings and a bounded trail.
+- Added interactive examples for testing telemetry widgets and responsive layouts.
+
+### Fixed
+
+- Preserve wrapped rows and content-height panels inside scrolling layouts.
+- Reserve space for tab headers and content when tabs appear inside a scroll area.
+- Improve text and badge contrast and keep image colors consistent with the rendering surface.
+
 ## [1.0.6] - 2026-08-27
 
 ### Changed
@@ -61,3 +75,4 @@ First stable production release.
 [1.0.4]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.4
 [1.0.5]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.5
 [1.0.6]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.6
+[1.1.0]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.0

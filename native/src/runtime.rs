@@ -2478,6 +2478,29 @@ fn targeted_subtrees_contain_widget_kind(
     Some(false)
 }
 
+/// Prefer a non-sRGB swapchain so sRGB-authored colors are not encoded twice.
+/// Falls back to the default format when the surface offers no linear-storage
+/// variant; glyphon and image textures follow whatever format is chosen.
+fn choose_surface_format(
+    default: wgpu::TextureFormat,
+    supported: &[wgpu::TextureFormat],
+) -> wgpu::TextureFormat {
+    let preferred = default.remove_srgb_suffix();
+    if supported.contains(&preferred) {
+        return preferred;
+    }
+    supported
+        .iter()
+        .copied()
+        .find(|format| {
+            matches!(
+                format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            )
+        })
+        .unwrap_or(default)
+}
+
 fn surface_present_mode_name(mode: wgpu::PresentMode) -> &'static str {
     match mode {
         wgpu::PresentMode::AutoVsync => "auto-vsync",
@@ -3337,6 +3360,8 @@ fn widget_kind_name(kind: &WidgetKind) -> &'static str {
         WidgetKind::PieChart => "pie_chart",
         WidgetKind::Histogram => "histogram",
         WidgetKind::RangeHistogram => "range_histogram",
+        WidgetKind::AttitudeSphere => "attitude_sphere",
+        WidgetKind::TranslationTrace => "translation_trace",
         WidgetKind::AccelerationBars => "acceleration_bars",
         WidgetKind::BarChart => "bar_chart",
         WidgetKind::Heatmap => "heatmap",
@@ -4977,7 +5002,110 @@ fn layout_diagnostic_issues(
     );
     collect_clip_diagnostic_issues(root, None, false, false, layout, state, &mut issues);
     collect_scroll_diagnostic_issues(root, layout, &mut issues);
+    collect_descendant_overlap_issues(root, layout, &mut issues);
     issues
+}
+
+// Direct siblings can have disjoint layout boxes while a wrapped descendant
+// escapes one of those boxes. Check final clipped rectangles, not just the
+// siblings' allocations; scroll contents and out-of-flow overlays are excluded.
+fn collect_descendant_overlap_issues(
+    node: &WidgetNode,
+    layout: &LayoutResult,
+    issues: &mut HashMap<String, Vec<Value>>,
+) {
+    fn painted_rect(node: &WidgetNode, layout: &LayoutResult) -> Option<Rect> {
+        let rect = *layout.rects.get(&node.id)?;
+        let clip = layout
+            .paint_clips
+            .get(&node.id)
+            .or_else(|| layout.clips.get(&node.id))
+            .copied()
+            .unwrap_or(rect);
+        rect.intersect(clip).filter(|r| r.w > 0.5 && r.h > 0.5)
+    }
+
+    fn escapes(rect: Rect, owner: Rect) -> bool {
+        rect.x < owner.x - 0.5
+            || rect.y < owner.y - 0.5
+            || rect.x + rect.w > owner.x + owner.w + 0.5
+            || rect.y + rect.h > owner.y + owner.h + 0.5
+    }
+
+    fn escaped_descendants<'a>(
+        node: &'a WidgetNode,
+        owner: Rect,
+        layout: &LayoutResult,
+        out: &mut Vec<(&'a WidgetNode, Rect)>,
+    ) {
+        for child in &node.children {
+            if !snapshot_normal_flow_child(child) || !layout.rects.contains_key(&child.id) {
+                continue;
+            }
+            if let Some(rect) = painted_rect(child, layout) {
+                if escapes(rect, owner) {
+                    out.push((child, rect));
+                }
+            }
+            escaped_descendants(child, owner, layout, out);
+        }
+    }
+
+    let children = node
+        .children
+        .iter()
+        .filter(|child| snapshot_normal_flow_child(child))
+        .filter(|child| layout.rects.contains_key(&child.id))
+        .collect::<Vec<_>>();
+    // Single-child chains cannot have a sibling collision. Avoid rescanning
+    // their entire subtree at each level of a deeply nested composition.
+    if children.len() > 1 {
+        for owner in &children {
+            let owner_rect = layout.rects[&owner.id];
+            let mut escaped = Vec::new();
+            escaped_descendants(owner, owner_rect, layout, &mut escaped);
+            for sibling in &children {
+                if owner.id == sibling.id {
+                    continue;
+                }
+                let Some(sibling_rect) = painted_rect(sibling, layout) else {
+                    continue;
+                };
+                // One actionable diagnostic per owner/sibling pair, even if many
+                // descendants spill into the same adjacent region.
+                if let Some((subject, overlap)) = escaped.iter().find_map(|(subject, rect)| {
+                    rect.intersect(sibling_rect)
+                        .filter(|overlap| {
+                            overlap.w > 0.5 && overlap.h > 0.5 && escapes(*overlap, owner_rect)
+                        })
+                        .map(|overlap| (*subject, overlap))
+                }) {
+                    issues.entry(owner.id.clone()).or_default().push(json!({
+                    "code": "normal-flow-descendant-overlap",
+                    "severity": "error",
+                    "widget_id": &owner.id,
+                    "widget_type": widget_kind_name(&owner.kind),
+                    "parent_id": &node.id,
+                    "parent_type": widget_kind_name(&node.kind),
+                    "subject_id": &subject.id,
+                    "sibling_id": &sibling.id,
+                    "rect": rect_json(owner_rect),
+                    "overlap": rect_json(overlap),
+                    "reason": "normal-flow descendant paints outside its owner into a sibling",
+                    "message": format!(
+                        "normal-flow-descendant-overlap: {} escapes {} and overlaps sibling {} inside {}",
+                        subject.id, owner.id, sibling.id, node.id
+                    ),
+                }));
+                }
+            }
+        }
+    }
+    for child in &node.children {
+        if snapshot_normal_flow_child(child) && layout.rects.contains_key(&child.id) {
+            collect_descendant_overlap_issues(child, layout, issues);
+        }
+    }
 }
 
 fn collect_scroll_diagnostic_issues(
@@ -7638,6 +7766,109 @@ mod style_patch_tests {
     }
 
     #[test]
+    fn layout_snapshot_detects_escaped_descendants_between_disjoint_siblings() {
+        let tree = crate::document::parse_widget_node(&json!({
+            "id": "window", "type": "window", "children": [
+                {"id": "toolbar", "type": "flow_layout", "children": [
+                    {"id": "nested", "type": "v_layout", "children": [
+                        {"id": "button", "type": "button", "props": {"text": "Export"}}
+                    ]}
+                ]},
+                {"id": "body", "type": "scroll_area"}
+            ]
+        }))
+        .unwrap();
+        let mut layout = LayoutResult::default();
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 390.0,
+            h: 720.0,
+        };
+        for (id, rect) in [
+            ("window", viewport),
+            (
+                "toolbar",
+                Rect {
+                    x: 12.0,
+                    y: 58.0,
+                    w: 366.0,
+                    h: 17.0,
+                },
+            ),
+            (
+                "nested",
+                Rect {
+                    x: 12.0,
+                    y: 58.0,
+                    w: 366.0,
+                    h: 17.0,
+                },
+            ),
+            (
+                "button",
+                Rect {
+                    x: 12.0,
+                    y: 91.0,
+                    w: 280.0,
+                    h: 25.0,
+                },
+            ),
+            (
+                "body",
+                Rect {
+                    x: 12.0,
+                    y: 85.0,
+                    w: 366.0,
+                    h: 585.0,
+                },
+            ),
+        ] {
+            layout.rects.insert(id.into(), rect);
+            layout.clips.insert(id.into(), rect);
+            layout.paint_clips.insert(id.into(), viewport);
+        }
+        for height in [17.0, 0.0] {
+            layout.rects.get_mut("toolbar").unwrap().h = height;
+            let snapshot = layout_snapshot(Some(&layout), Some(&tree));
+            let issues = snapshot["diagnostics"]["toolbar"]["issues"]
+                .as_array()
+                .unwrap();
+            let overlap = issues
+                .iter()
+                .find(|issue| issue["code"] == "normal-flow-descendant-overlap")
+                .expect("escaped child must be diagnosed even if owner boxes do not overlap");
+            assert_eq!(overlap["subject_id"], "button");
+            assert_eq!(overlap["sibling_id"], "body");
+            assert_eq!(overlap["overlap"]["h"], 25.0);
+        }
+        layout.rects.get_mut("toolbar").unwrap().h = 17.0;
+
+        // A real scroll/hidden clip prevents the escaped geometry from painting.
+        layout
+            .paint_clips
+            .insert("button".into(), layout.rects["toolbar"]);
+        let mut issues = HashMap::new();
+        collect_descendant_overlap_issues(&tree, &layout, &mut issues);
+        assert!(issues.is_empty());
+        layout.paint_clips.insert("button".into(), viewport);
+
+        // Out-of-flow subtrees are intentionally allowed to overlay siblings.
+        for position in [PositionStyle::Absolute, PositionStyle::Fixed] {
+            let mut overlay_tree = tree.clone();
+            overlay_tree.children[0].children[0].style.layout.position = Some(position);
+            let mut issues = HashMap::new();
+            collect_descendant_overlap_issues(&overlay_tree, &layout, &mut issues);
+            assert!(issues.is_empty());
+        }
+        // Offscreen content has no visible overlap even if its raw rect overlaps.
+        layout.paint_clips.insert("button".into(), Rect::default());
+        let mut issues = HashMap::new();
+        collect_descendant_overlap_issues(&tree, &layout, &mut issues);
+        assert!(issues.is_empty());
+    }
+
+    #[test]
     fn layout_snapshot_reports_below_declared_root_minimum() {
         let tree = crate::document::parse_widget_node(&json!({
             "id": "window",
@@ -8220,6 +8451,23 @@ mod style_patch_tests {
             line_plot_bounds_after_front_trim(&points, 1, Some([0.0, 10.0, 1.0, 4.0]), false);
 
         assert_eq!(bounds, Some([5.0, 10.0, 2.0, 4.0]));
+    }
+
+    #[test]
+    fn surface_format_prefers_non_srgb_variant() {
+        use wgpu::TextureFormat::*;
+        assert_eq!(
+            choose_surface_format(Bgra8UnormSrgb, &[Bgra8UnormSrgb, Bgra8Unorm]),
+            Bgra8Unorm
+        );
+        assert_eq!(
+            choose_surface_format(Bgra8UnormSrgb, &[Bgra8UnormSrgb, Rgba8Unorm]),
+            Rgba8Unorm
+        );
+        assert_eq!(
+            choose_surface_format(Bgra8UnormSrgb, &[Bgra8UnormSrgb]),
+            Bgra8UnormSrgb
+        );
     }
 
     #[test]
@@ -14752,6 +15000,13 @@ impl WgpuState {
             .get_default_config(&adapter, width, height)
             .ok_or_else(|| DragonError::GpuInit("unsupported surface format".into()))?;
         let surface_capabilities = surface.get_capabilities(&adapter);
+        // Theme and CSS colors are sRGB-encoded values that every 2D pipeline
+        // writes straight through, the same way browsers composite CSS. An
+        // sRGB swapchain would gamma-encode them a second time and wash every
+        // surface out (e.g. `#0a0f14` displayed as roughly `#38454f` with the original palette), so
+        // prefer the non-sRGB variant of the adapter's default format.
+        config.format = choose_surface_format(config.format, &surface_capabilities.formats);
+        crate::set_surface_is_srgb(config.format.is_srgb());
         let supported_present_modes = surface_capabilities
             .present_modes
             .iter()
@@ -18415,6 +18670,73 @@ impl WgpuState {
                     .float_range
                     .insert(id.to_string(), (props.range_min, props.range_max));
                 let _ = state.set_range_values(id, props.selected_min, props.selected_max);
+                Some(Dirty::Visual)
+            }
+            (WidgetKind::AttitudeSphere, prop, value) => {
+                let sphere = find_widget_mut(self.widget_tree.as_mut()?, id)?
+                    .props
+                    .attitude_sphere
+                    .as_mut()?;
+                let readout_was_visible = sphere.show_readout;
+                match (prop, value) {
+                    (
+                        "attitude_orientation",
+                        CommandValue::AttitudeOrientation([pitch, roll, yaw]),
+                    ) => {
+                        sphere.pitch = pitch;
+                        sphere.roll = roll;
+                        sphere.yaw = yaw;
+                    }
+                    ("pitch", CommandValue::Float(v)) if v.is_finite() => sphere.pitch = v,
+                    ("roll", CommandValue::Float(v)) if v.is_finite() => sphere.roll = v,
+                    ("yaw", CommandValue::Float(v)) if v.is_finite() => sphere.yaw = v,
+                    ("show_grid", CommandValue::Bool(v)) => sphere.show_grid = v,
+                    ("show_heading", CommandValue::Bool(v)) => sphere.show_heading = v,
+                    ("show_readout", CommandValue::Bool(v)) => sphere.show_readout = v,
+                    ("grid_quality", CommandValue::Text(v))
+                        if matches!(v.as_str(), "fast" | "high") =>
+                    {
+                        sphere.high_quality_grid = v == "high"
+                    }
+                    _ => return None,
+                }
+                Some(if sphere.show_readout || readout_was_visible {
+                    Dirty::Text
+                } else {
+                    Dirty::Visual
+                })
+            }
+            (WidgetKind::TranslationTrace, prop, value) => {
+                let trace = find_widget_mut(self.widget_tree.as_mut()?, id)?
+                    .props
+                    .translation_trace
+                    .as_mut()?;
+                match (prop, value) {
+                    ("translation_position", CommandValue::TranslationPosition([x, y])) => {
+                        trace.x = x;
+                        trace.y = y;
+                        if trace.trail.len() >= trace.trail_points {
+                            trace.trail.remove(0);
+                        }
+                        trace.trail.push([x, y]);
+                    }
+                    ("clear_trail", CommandValue::Bool(true)) => {
+                        trace.trail.clear();
+                        trace.trail.push([trace.x, trace.y]);
+                    }
+                    ("ring_step_m", CommandValue::Float(v)) if v.is_finite() => {
+                        trace.ring_step_m = v.max(0.25);
+                    }
+                    ("trail_points", CommandValue::Float(v)) if v.is_finite() => {
+                        trace.trail_points = v.clamp(1.0, 512.0) as usize;
+                        let excess = trace.trail.len().saturating_sub(trace.trail_points);
+                        trace.trail.drain(..excess);
+                    }
+                    ("range_m", CommandValue::Float(v)) if v.is_finite() => {
+                        trace.range_m = v.max(0.5)
+                    }
+                    _ => return None,
+                }
                 Some(Dirty::Visual)
             }
             (WidgetKind::AccelerationBars, "x" | "y" | "z" | "range_g", CommandValue::Float(v)) => {

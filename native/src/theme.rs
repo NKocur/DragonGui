@@ -586,18 +586,18 @@ pub struct Theme {
 impl Theme {
     pub fn dark() -> Self {
         Self {
-            background: rgb(0x0a, 0x0f, 0x14),
-            surface: rgb(0x12, 0x19, 0x22),
-            surface_alt: rgb(0x1d, 0x28, 0x33),
+            background: rgb(0x0b, 0x10, 0x16),
+            surface: rgb(0x14, 0x1c, 0x26),
+            surface_alt: rgb(0x27, 0x34, 0x43),
             text: rgb(0xf2, 0xf6, 0xf8),
-            muted_text: rgb(0x91, 0xa0, 0xad),
+            muted_text: rgb(0x9e, 0xac, 0xb9),
             accent: rgb(0x37, 0xc6, 0xd0),
-            border: rgb(0x26, 0x35, 0x43),
+            border: rgb(0x3a, 0x4b, 0x5d),
             danger: rgb(0xff, 0x5f, 0x72),
             warning: rgb(0xf4, 0xb8, 0x4a),
             success: rgb(0x45, 0xc4, 0x8a),
             focus: rgb(0x7b, 0xdc, 0xff),
-            disabled: rgb(0x5d, 0x6a, 0x75),
+            disabled: rgb(0x6b, 0x78, 0x85),
             radius: 3.0,
             spacing: 5.0,
             font_size: 13.0,
@@ -690,9 +690,9 @@ mod tests {
     #[test]
     fn dark_theme_defaults_are_compact_and_neutral() {
         let theme = Theme::dark();
-        assert_color_close(theme.background, rgb(0x0a, 0x0f, 0x14));
-        assert_color_close(theme.surface, rgb(0x12, 0x19, 0x22));
-        assert_color_close(theme.surface_alt, rgb(0x1d, 0x28, 0x33));
+        assert_color_close(theme.background, rgb(0x0b, 0x10, 0x16));
+        assert_color_close(theme.surface, rgb(0x14, 0x1c, 0x26));
+        assert_color_close(theme.surface_alt, rgb(0x27, 0x34, 0x43));
         assert_color_close(theme.accent, rgb(0x37, 0xc6, 0xd0));
         assert_eq!(theme.radius, 3.0);
         assert_eq!(theme.spacing, 5.0);

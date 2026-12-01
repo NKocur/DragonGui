@@ -301,6 +301,22 @@ def _diff_props(old: VNode, new: VNode, path: tuple[str, ...]) -> list[Patch]:
         return patches
     old_props = old.props
     new_props = new.props
+    if new.type == "translation_trace":
+        # Changing both axes represents a single point in the trail.
+        old_xy = (old_props.get("x", 0.0), old_props.get("y", 0.0))
+        new_xy = (new_props.get("x", 0.0), new_props.get("y", 0.0))
+        if old_xy != new_xy:
+            patches.append(
+                Patch(
+                    kind=Patch.SET_PROP,
+                    path=path,
+                    node_id=old.id,
+                    prop="translation_position",
+                    value=new_xy,
+                )
+            )
+        old_props = {key: value for key, value in old_props.items() if key not in ("x", "y")}
+        new_props = {key: value for key, value in new_props.items() if key not in ("x", "y")}
     for prop in old_props:
         old_value = old_props[prop]
         new_value = new_props.get(prop, _MISSING)

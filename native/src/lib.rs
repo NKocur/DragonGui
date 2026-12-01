@@ -28,6 +28,18 @@ pub(crate) mod widget_capabilities;
 pub(crate) const DEPTH_STENCIL_FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Depth24PlusStencil8;
 
+/// Whether the configured swapchain gamma-encodes on write. Image textures
+/// mirror this so decoded pixels land on screen with their authored values.
+static SURFACE_IS_SRGB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_surface_is_srgb(value: bool) {
+    SURFACE_IS_SRGB.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn surface_is_srgb() -> bool {
+    SURFACE_IS_SRGB.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict};
 use rfd::FileDialog;

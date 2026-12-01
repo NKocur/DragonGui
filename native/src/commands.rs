@@ -50,6 +50,8 @@ impl Dirty {
 /// Small value payload for early SetProp commands.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandValue {
+    AttitudeOrientation([f32; 3]),
+    TranslationPosition([f32; 2]),
     None,
     Bool(bool),
     Float(f32),
@@ -1137,6 +1139,10 @@ impl Command {
 
     pub(crate) fn coalescing_barrier(&self) -> Option<CommandCoalescingBarrier> {
         match self {
+            // A trace reset captures the last delivered position as its new origin.
+            Command::SetProp { prop, .. } if prop == "clear_trail" => {
+                Some(CommandCoalescingBarrier::Structural)
+            }
             Command::ReplaceChildren { .. } | Command::ReplaceNode { .. } => {
                 Some(CommandCoalescingBarrier::Structural)
             }
@@ -1605,8 +1611,8 @@ impl NativeCommandSender {
     fn enqueue_set_prop(&self, id: String, prop: String, value: &Bound<'_, PyAny>) -> PyResult<()> {
         self.enqueue(Command::SetProp {
             id,
+            value: command_value_from_py(&prop, value)?,
             prop,
-            value: command_value_from_py(value)?,
         })
     }
 
@@ -1621,8 +1627,8 @@ impl NativeCommandSender {
             .map(|(id, prop, value)| {
                 Ok(PropUpdate {
                     id,
+                    value: command_value_from_py(&prop, value.bind(py))?,
                     prop,
-                    value: command_value_from_py(value.bind(py))?,
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
@@ -3236,7 +3242,26 @@ fn validate_managed_image_resource(id: &str, bytes: &[u8], owner_id: Option<&str
     Ok(())
 }
 
-fn command_value_from_py(value: &Bound<'_, PyAny>) -> PyResult<CommandValue> {
+fn command_value_from_py(prop: &str, value: &Bound<'_, PyAny>) -> PyResult<CommandValue> {
+    match prop {
+        "attitude_orientation" => {
+            let angles: [f32; 3] = value.extract()?;
+            if angles.iter().all(|v| v.is_finite()) {
+                return Ok(CommandValue::AttitudeOrientation(angles));
+            }
+            return Err(PyValueError::new_err("orientation angles must be finite"));
+        }
+        "translation_position" => {
+            let point: [f32; 2] = value.extract()?;
+            if point.iter().all(|v| v.is_finite()) {
+                return Ok(CommandValue::TranslationPosition(point));
+            }
+            return Err(PyValueError::new_err(
+                "translation coordinates must be finite",
+            ));
+        }
+        _ => {}
+    }
     if value.is_none() {
         return Ok(CommandValue::None);
     }

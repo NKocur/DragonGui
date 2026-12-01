@@ -1095,6 +1095,7 @@ Global generated-content hooks: `::before`, `::after` (text renderer).
 | --- | --- | --- |
 | `AccelerationBars` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `ArrowButton` | `:hover`, `:active`, `:focus`, `:disabled` | `icon` (paint) |
+| `AttitudeSphere` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `BarChart` | `:hover`, `:active`, `:focus`, `:disabled` | `label` (text), `value-label` (text) |
 | `Button` | `:hover`, `:active`, `:focus`, `:disabled` | `badge` (paint) |
 | `Checkbox` | `:hover`, `:active`, `:focus`, `:disabled`, `:checked` | `box` (paint), `indicator` (paint), `row` (paint), `label` (text) |
@@ -1134,6 +1135,7 @@ Global generated-content hooks: `::before`, `::after` (text renderer).
 | `Tab` | `:hover`, `:active`, `:focus`, `:disabled`, `:selected` | `accent` (paint), `badge` (paint), `tab` (paint) |
 | `Tabs` | `:hover`, `:active`, `:focus`, `:disabled` | `header` (paint) |
 | `ToggleSwitch` | `:hover`, `:active`, `:focus`, `:disabled`, `:checked` | `row` (paint), `thumb` (paint), `track` (paint), `label` (text) |
+| `TranslationTrace` | `:hover`, `:active`, `:focus`, `:disabled` |  |
 | `TreeNode` | `:hover`, `:active`, `:focus`, `:disabled`, `:open`, `:expanded`, `:collapsed` | `guide` (paint), `indicator` (paint), `row` (paint), `label` (text) |
 | `VLayout` | `:hover`, `:active`, `:focus`, `:disabled` | `scrollbar-thumb` (paint), `scrollbar-track` (paint) |
 | `Window` | `:hover`, `:active`, `:focus`, `:disabled` | `close` (forwarded), `maximize` (forwarded), `minimize` (forwarded), `title` (forwarded), `titlebar` (forwarded), `resize-border` (structural) |
