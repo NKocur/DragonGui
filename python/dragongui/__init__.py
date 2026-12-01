@@ -387,6 +387,6 @@ __all__ = [
     "thread_role",
 ]
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 

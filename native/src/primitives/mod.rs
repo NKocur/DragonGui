@@ -7,6 +7,7 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod builtin_icons;
 use bytemuck::{Pod, Zeroable};
 use serde_json::Value;
 
@@ -2559,6 +2560,24 @@ fn apply_paint_clip(instances: &mut [RectInstance], clip: Option<Rect>) {
         return;
     };
     for inst in instances {
+        if (inst.transform2[3] - 1.0).abs() <= 1.0e-5 {
+            // Line segments store a screen-space clip relative to their rect
+            // origin; intersecting with the unrotated rect would be wrong once
+            // the segment is rotated.
+            let aa_pad = 1.0;
+            let origin = [
+                inst.rect[0] + inst.transform[0],
+                inst.rect[1] + inst.transform[1],
+            ];
+            let next = [
+                clip.x - aa_pad - origin[0],
+                clip.y - aa_pad - origin[1],
+                clip.x + clip.w + aa_pad - origin[0],
+                clip.y + clip.h + aa_pad - origin[1],
+            ];
+            inst.clip = intersect_local_clip(inst.clip, next).unwrap_or([1.0, 1.0, 0.0, 0.0]);
+            continue;
+        }
         let next = local_clip_for_translated_rect(
             inst.rect,
             [inst.transform[0], inst.transform[1]],
@@ -8219,6 +8238,16 @@ fn push_line_segment(
     );
     segment.transform2[0] = dy.atan2(dx);
     segment.transform2[3] = 1.0;
+    // Line-segment clips are screen-space offsets from `rect`'s origin (see
+    // `line_segment_instance_from_rect`). Bound the rotated capsule itself, not
+    // its unrotated box, or diagonal and vertical strokes get cut to a sliver.
+    let pad = width * 0.5 + 1.0;
+    segment.clip = [
+        start[0].min(end[0]) - pad - segment.rect[0],
+        start[1].min(end[1]) - pad - segment.rect[1],
+        start[0].max(end[0]) + pad - segment.rect[0],
+        start[1].max(end[1]) + pad - segment.rect[1],
+    ];
     out.push(segment);
 }
 
@@ -8480,51 +8509,18 @@ fn emit_tool_icon_button_mark(
         .or_else(|| widget_raw_str(node, "icon"))
         .unwrap_or("more");
     let icon = crate::icons::resolve_builtin_icon(requested).resolved;
-    match icon {
-        "add" => emit_stepper_mark(out, rect, color, true, sf),
-        "minus" => emit_stepper_mark(out, rect, color, false, sf),
-        "close" => emit_tool_x_icon(out, rect, color, sf),
-        "check" => emit_tool_check_icon(out, rect, color, sf),
-        "edit" => emit_tool_edit_icon(out, rect, color, sf),
-        "copy"
-            if node
-                .css_types
-                .iter()
-                .any(|css_type| css_type == "WindowMaximize") =>
-        {
-            emit_window_restore_icon(out, rect, color, sf)
-        }
-        "copy" => emit_tool_copy_icon(out, rect, color, sf),
-        "file" => emit_tool_file_icon(out, rect, color, sf),
-        "folder" => emit_tool_folder_icon(out, rect, color, sf),
-        "upload" => emit_tool_transfer_icon(out, rect, color, true, sf),
-        "download" => emit_tool_transfer_icon(out, rect, color, false, sf),
-        "refresh" => emit_tool_refresh_icon(out, rect, color, sf),
-        "settings" => emit_tool_settings_icon(out, rect, color, sf),
-        "home" => emit_tool_home_icon(out, rect, color, sf),
-        "info" => emit_tool_info_icon(out, rect, color, sf),
-        "help" => emit_tool_help_icon(out, rect, color, sf),
-        "warning" => emit_tool_warning_icon(out, rect, color, sf),
-        "lock" => emit_tool_lock_icon(out, rect, color, false, sf),
-        "unlock" => emit_tool_lock_icon(out, rect, color, true, sf),
-        "eye" => emit_tool_eye_icon(out, rect, color, false, sf),
-        "eye-off" => emit_tool_eye_icon(out, rect, color, true, sf),
-        "menu" => emit_tool_menu_icon(out, rect, color, sf),
-        "list" => emit_tool_list_icon(out, rect, color, sf),
-        "filter" => emit_tool_filter_icon(out, rect, color, sf),
-        "sort" => emit_tool_sort_icon(out, rect, color, sf),
-        "undo" => emit_tool_history_icon(out, rect, color, true, sf),
-        "redo" => emit_tool_history_icon(out, rect, color, false, sf),
-        "play" => emit_tool_triangle_icon(out, rect, color, "right", sf),
-        "pause" => emit_tool_pause_icon(out, rect, color, sf),
-        "stop" => emit_tool_stop_icon(out, rect, color, sf),
-        "save" => emit_tool_save_icon(out, rect, color, sf),
-        "search" => emit_line_plot_zoom_icon(out, rect, color, sf),
-        "fit" => emit_line_plot_fit_icon(out, rect, color, sf),
-        "pan" | "move" => emit_line_plot_pan_icon(out, rect, color, sf),
-        "grid" => emit_line_plot_grid_icon(out, rect, color, sf),
-        "axes" => emit_line_plot_axes_icon(out, rect, color, sf),
-        "more" | _ => emit_tool_more_icon(out, rect, color, sf),
+    // The client-window restore button keeps its dedicated two-window mark.
+    if icon == "copy"
+        && node
+            .css_types
+            .iter()
+            .any(|css_type| css_type == "WindowMaximize")
+    {
+        emit_window_restore_icon(out, rect, color, sf);
+        return;
+    }
+    if !builtin_icons::emit_builtin_icon(out, icon, rect, color, sf) {
+        builtin_icons::emit_builtin_icon(out, "more", rect, color, sf);
     }
 }
 
@@ -8659,46 +8655,6 @@ fn emit_tool_triangle_icon(
     out.push(tri);
 }
 
-fn emit_tool_arrow_head(
-    out: &mut Vec<RectInstance>,
-    center: [f32; 2],
-    size: f32,
-    direction: &str,
-    color: Color,
-    sf: f32,
-) {
-    let mut tri = inst_rounded_triangle(
-        [center[0] - size * 0.5, center[1] - size * 0.5, size, size],
-        color,
-        !matches!(direction, "down"),
-        (0.8 * sf).max(0.5),
-    );
-    tri.transform2[0] = match direction {
-        "left" => -std::f32::consts::FRAC_PI_2,
-        "right" => std::f32::consts::FRAC_PI_2,
-        _ => 0.0,
-    };
-    out.push(tri);
-}
-
-fn emit_tool_arrow_head_angle(
-    out: &mut Vec<RectInstance>,
-    center: [f32; 2],
-    size: f32,
-    angle: f32,
-    color: Color,
-    sf: f32,
-) {
-    let mut tri = inst_rounded_triangle(
-        [center[0] - size * 0.5, center[1] - size * 0.5, size, size],
-        color,
-        true,
-        (0.8 * sf).max(0.5),
-    );
-    tri.transform2[0] = angle + std::f32::consts::FRAC_PI_2;
-    out.push(tri);
-}
-
 fn emit_tool_bar(
     out: &mut Vec<RectInstance>,
     center: [f32; 2],
@@ -8717,26 +8673,6 @@ fn emit_tool_bar(
     out.push(mark);
 }
 
-fn emit_tool_line_rect(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, stroke: f32) {
-    let [x, y, w, h] = rect;
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let radius = stroke * 0.5;
-    out.push(inst_radii([x, y, w, stroke], color, [radius; 4]));
-    out.push(inst_radii(
-        [x, y + h - stroke, w, stroke],
-        color,
-        [radius; 4],
-    ));
-    out.push(inst_radii([x, y, stroke, h], color, [radius; 4]));
-    out.push(inst_radii(
-        [x + w - stroke, y, stroke, h],
-        color,
-        [radius; 4],
-    ));
-}
-
 fn emit_tool_x_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
     let [x, y, w, h] = rect;
     let len = (w.min(h) * 0.42).max(8.0 * sf);
@@ -8751,112 +8687,6 @@ fn emit_tool_x_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, s
         -std::f32::consts::FRAC_PI_4,
         color,
     );
-}
-
-fn emit_tool_check_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.65 * sf).max(1.1);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.54;
-    emit_tool_bar(
-        out,
-        [cx - 2.6 * sf, cy + 1.4 * sf],
-        5.0 * sf,
-        stroke,
-        std::f32::consts::FRAC_PI_4,
-        color,
-    );
-    emit_tool_bar(
-        out,
-        [cx + 2.4 * sf, cy - 1.8 * sf],
-        9.0 * sf,
-        stroke,
-        -std::f32::consts::FRAC_PI_4,
-        color,
-    );
-}
-
-fn emit_tool_edit_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (2.0 * sf).max(1.2);
-    let len = (w.min(h) * 0.58).max(11.0 * sf);
-    let cx = x + w * 0.50;
-    let cy = y + h * 0.50;
-    emit_tool_bar(
-        out,
-        [cx, cy],
-        len,
-        stroke,
-        -std::f32::consts::FRAC_PI_4,
-        color,
-    );
-    emit_tool_bar(
-        out,
-        [cx - len * 0.32, cy + len * 0.32],
-        (5.0 * sf).max(stroke * 2.0),
-        stroke,
-        0.0,
-        color,
-    );
-    let cap = (3.6 * sf).max(stroke * 1.4);
-    out.push(inst_radii(
-        [
-            cx + len * 0.28 - cap * 0.5,
-            cy - len * 0.28 - cap * 0.5,
-            cap,
-            cap,
-        ],
-        color,
-        [cap * 0.18; 4],
-    ));
-}
-
-fn emit_tool_file_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.35 * sf).max(1.0);
-    let doc_w = (w.min(h) * 0.48).max(10.0 * sf);
-    let doc_h = (doc_w * 1.22).min(h * 0.66).max(12.0 * sf);
-    let left = x + (w - doc_w) * 0.5;
-    let top = y + (h - doc_h) * 0.5;
-    emit_tool_line_rect(out, [left, top, doc_w, doc_h], color, stroke);
-    let fold = (doc_w * 0.26).max(3.0 * sf);
-    emit_tool_bar(
-        out,
-        [left + doc_w - fold * 0.52, top + fold * 0.52],
-        fold * 1.32,
-        stroke,
-        std::f32::consts::FRAC_PI_4,
-        color,
-    );
-    for offset in [0.44, 0.62] {
-        out.push(inst_radii(
-            [
-                left + doc_w * 0.24,
-                top + doc_h * offset,
-                doc_w * 0.52,
-                stroke,
-            ],
-            color,
-            [stroke * 0.5; 4],
-        ));
-    }
-}
-
-fn emit_tool_copy_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.25 * sf).max(1.0);
-    let doc_w = (w.min(h) * 0.42).max(9.0 * sf);
-    let doc_h = (doc_w * 1.18).max(10.0 * sf);
-    let shift = (3.2 * sf).max(stroke * 2.0);
-    let left = x + (w - doc_w) * 0.5 - shift * 0.35;
-    let top = y + (h - doc_h) * 0.5 + shift * 0.35;
-    emit_tool_line_rect(
-        out,
-        [left + shift, top - shift, doc_w, doc_h],
-        color,
-        stroke,
-    );
-    emit_tool_line_rect(out, [left, top, doc_w, doc_h], color, stroke);
 }
 
 fn emit_window_restore_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
@@ -8878,718 +8708,6 @@ fn emit_window_restore_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: 
             [radius; 4],
             stroke,
             default_local_clip(window_rect),
-        ));
-    }
-}
-
-fn emit_tool_folder_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let width = (w.min(h) * 0.62).max(12.0 * sf);
-    let height = (width * 0.58).max(7.0 * sf);
-    let left = x + (w - width) * 0.5;
-    let top = y + h * 0.5 - height * 0.42;
-    let tab_w = width * 0.36;
-    let tab_h = height * 0.30;
-    let radius = (1.1 * sf).max(0.7);
-    out.push(inst_radii(
-        [left, top + tab_h, width, height],
-        color,
-        [radius; 4],
-    ));
-    out.push(inst_radii(
-        [left + width * 0.08, top, tab_w, tab_h + (1.0 * sf).max(0.8)],
-        color,
-        [radius; 4],
-    ));
-}
-
-fn emit_tool_transfer_icon(
-    out: &mut Vec<RectInstance>,
-    rect: [f32; 4],
-    color: Color,
-    upload: bool,
-    sf: f32,
-) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.45 * sf).max(1.0);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.50;
-    let shaft = (7.2 * sf).min(h * 0.34).max(stroke * 3.0);
-    let head = (5.5 * sf).max(stroke * 2.2);
-    let base = (12.0 * sf).min(w * 0.56).max(stroke * 5.0);
-    let radius = stroke * 0.5;
-    out.push(inst_radii(
-        [cx - stroke * 0.5, cy - shaft * 0.5, stroke, shaft],
-        color,
-        [radius; 4],
-    ));
-    let mut tri = inst_rounded_triangle(
-        [
-            cx - head * 0.5,
-            if upload {
-                cy - shaft * 0.5 - head * 0.62
-            } else {
-                cy + shaft * 0.5 - head * 0.38
-            },
-            head,
-            head,
-        ],
-        color,
-        true,
-        (0.8 * sf).max(0.55),
-    );
-    if !upload {
-        tri.transform2[0] = std::f32::consts::PI;
-    }
-    out.push(tri);
-    out.push(inst_radii(
-        [cx - base * 0.5, y + h * 0.70, base, stroke],
-        color,
-        [radius; 4],
-    ));
-}
-
-fn emit_tool_refresh_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.55 * sf).max(1.1);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let radius = (w.min(h) * 0.265).max(stroke * 4.2);
-    let inner_ratio = ((radius - stroke) / radius).clamp(0.58, 0.86);
-    let head = (w.min(h) * 0.16).max(stroke * 2.3);
-    for (start, sweep) in [
-        (std::f32::consts::PI * 1.03, 2.72_f32),
-        (0.02_f32, 2.72_f32),
-    ] {
-        out.push(inst_loading_spinner(
-            [cx - radius, cy - radius, radius * 2.0, radius * 2.0],
-            [0.0, 0.0, 0.0, 0.0],
-            color,
-            start,
-            sweep,
-            inner_ratio,
-            1.0,
-        ));
-        let end = start + sweep;
-        let head_center = [cx + end.cos() * radius, cy + end.sin() * radius];
-        let tangent_angle = (end.cos()).atan2(-end.sin());
-        emit_tool_arrow_head_angle(out, head_center, head, tangent_angle, color, sf);
-    }
-}
-
-fn emit_tool_settings_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.55 * sf).max(1.1);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let radius = (w.min(h) * 0.18).max(stroke * 3.2);
-    let tooth_len = (3.4 * sf).max(stroke * 1.75);
-    let tooth_w = (2.15 * sf).max(stroke * 1.15);
-    for i in 0..8 {
-        let angle = i as f32 * std::f32::consts::FRAC_PI_4;
-        emit_tool_bar(
-            out,
-            [
-                cx + angle.cos() * (radius + tooth_len * 0.42),
-                cy + angle.sin() * (radius + tooth_len * 0.42),
-            ],
-            tooth_len,
-            tooth_w,
-            angle,
-            color,
-        );
-    }
-    out.push(inst_loading_spinner(
-        [cx - radius, cy - radius, radius * 2.0, radius * 2.0],
-        [0.0, 0.0, 0.0, 0.0],
-        color,
-        0.0,
-        std::f32::consts::TAU,
-        0.54,
-        1.0,
-    ));
-}
-
-fn emit_tool_home_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let cx = x + w * 0.5;
-    let body_w = (icon * 0.42).max(9.5 * sf);
-    let body_h = (icon * 0.29).max(6.5 * sf);
-    let body_top = y + h * 0.52;
-    let body_left = cx - body_w * 0.5;
-    let radius = (1.2 * sf).max(0.7);
-    let chimney_w = (2.3 * sf).max(1.6);
-    let chimney_h = icon * 0.17;
-    out.push(inst_radii(
-        [
-            cx + body_w * 0.17,
-            body_top - chimney_h * 0.88,
-            chimney_w,
-            chimney_h,
-        ],
-        color,
-        [radius * 0.65; 4],
-    ));
-    let roof_w = (icon * 0.60).max(body_w * 1.24);
-    let roof_h = icon * 0.42;
-    out.push(inst_rounded_triangle(
-        [cx - roof_w * 0.5, body_top - roof_h * 0.77, roof_w, roof_h],
-        color,
-        true,
-        (1.0 * sf).max(0.65),
-    ));
-    out.push(inst_radii(
-        [body_left, body_top, body_w, body_h],
-        color,
-        [radius; 4],
-    ));
-}
-
-fn emit_tool_info_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (2.0 * sf).max(1.2);
-    let cx = x + w * 0.5;
-    let dot = (2.6 * sf).max(stroke * 1.1);
-    out.push(inst_radii(
-        [cx - dot * 0.5, y + h * 0.31 - dot * 0.5, dot, dot],
-        color,
-        [dot * 0.5; 4],
-    ));
-    out.push(inst_radii(
-        [cx - stroke * 0.5, y + h * 0.43, stroke, h * 0.27],
-        color,
-        [stroke * 0.5; 4],
-    ));
-    out.push(inst_radii(
-        [cx - stroke * 1.4, y + h * 0.70, stroke * 2.8, stroke],
-        color,
-        [stroke * 0.5; 4],
-    ));
-}
-
-fn emit_tool_help_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let stroke = (1.35 * sf).max(1.0).min(icon * 0.09);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let radius = (icon * 0.285).max(stroke * 4.2);
-    let inner_ratio = ((radius - stroke) / radius).clamp(0.66, 0.88);
-    out.push(inst_loading_spinner(
-        [cx - radius, cy - radius, radius * 2.0, radius * 2.0],
-        [0.0, 0.0, 0.0, 0.0],
-        color,
-        0.0,
-        std::f32::consts::TAU,
-        inner_ratio,
-        1.0,
-    ));
-}
-
-fn emit_tool_warning_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let stroke = (1.45 * sf).max(1.0).min(icon * 0.095);
-    let size = (icon * 0.58).max(12.0 * sf);
-    let cx = x + w * 0.5;
-    let top = y + (h - size) * 0.5 + icon * 0.03;
-    let apex = [cx, top + size * 0.12];
-    let left = [cx - size * 0.40, top + size * 0.78];
-    let right = [cx + size * 0.40, top + size * 0.78];
-    let side_len = ((apex[0] - left[0]).powi(2) + (apex[1] - left[1]).powi(2)).sqrt();
-    let side_angle = (apex[1] - left[1]).atan2(apex[0] - left[0]);
-    emit_tool_bar(
-        out,
-        [(apex[0] + left[0]) * 0.5, (apex[1] + left[1]) * 0.5],
-        side_len,
-        stroke,
-        side_angle,
-        color,
-    );
-    emit_tool_bar(
-        out,
-        [(apex[0] + right[0]) * 0.5, (apex[1] + right[1]) * 0.5],
-        side_len,
-        stroke,
-        -side_angle,
-        color,
-    );
-    emit_tool_bar(out, [cx, left[1]], right[0] - left[0], stroke, 0.0, color);
-}
-
-fn emit_tool_lock_icon(
-    out: &mut Vec<RectInstance>,
-    rect: [f32; 4],
-    color: Color,
-    unlocked: bool,
-    sf: f32,
-) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let stroke = (1.65 * sf).max(1.15).min(icon * 0.10);
-    let body_w = (icon * 0.44).max(9.5 * sf);
-    let body_h = (icon * 0.32).max(7.0 * sf);
-    let shackle_w = body_w * if unlocked { 0.72 } else { 0.56 };
-    let shackle_h = icon * if unlocked { 0.28 } else { 0.25 };
-    let shackle_radius_y = shackle_h * if unlocked { 0.66 } else { 0.76 };
-    let total_top_extra = shackle_radius_y + stroke * 0.55;
-    let total_h = total_top_extra + body_h;
-    let top = y + (h - total_h) * 0.5 + total_top_extra;
-    let left = x + (w - body_w) * 0.5 - if unlocked { body_w * 0.08 } else { 0.0 };
-    let body_radius = (2.2 * sf).max(1.2);
-    out.push(inst_radii(
-        [left, top, body_w, body_h],
-        color,
-        [body_radius; 4],
-    ));
-
-    let shackle_cx = if unlocked {
-        x + w * 0.5 + body_w * 0.28
-    } else {
-        x + w * 0.5
-    };
-    let arc_center = [
-        shackle_cx,
-        top - shackle_h * if unlocked { 0.16 } else { 0.02 },
-    ];
-    let radius = [shackle_w * 0.5, shackle_radius_y];
-    emit_tool_arc(
-        out,
-        arc_center,
-        radius,
-        std::f32::consts::PI,
-        std::f32::consts::TAU,
-        9,
-        stroke,
-        color,
-    );
-
-    let left_leg_x = shackle_cx - shackle_w * 0.5 - stroke * 0.5;
-    let right_leg_x = shackle_cx + shackle_w * 0.5 - stroke * 0.5;
-    if unlocked {
-        let leg_top = arc_center[1] - stroke * 0.20;
-        let left_leg_h = (top + stroke * 0.25 - leg_top).max(stroke * 1.65);
-        let right_leg_h = shackle_h * 0.28;
-        out.push(inst_radii(
-            [left_leg_x, leg_top, stroke, left_leg_h],
-            color,
-            [stroke * 0.5; 4],
-        ));
-        out.push(inst_radii(
-            [right_leg_x, leg_top, stroke, right_leg_h],
-            color,
-            [stroke * 0.5; 4],
-        ));
-    } else {
-        let leg_h = shackle_h * 0.58;
-        let leg_top = (arc_center[1] - stroke * 0.1).min(top - stroke * 0.15);
-        out.push(inst_radii(
-            [left_leg_x, leg_top, stroke, leg_h],
-            color,
-            [stroke * 0.5; 4],
-        ));
-        out.push(inst_radii(
-            [right_leg_x, leg_top, stroke, leg_h],
-            color,
-            [stroke * 0.5; 4],
-        ));
-    }
-
-    let key_dot = (1.8 * sf).max(stroke * 0.72);
-    let cutout = [0.0, 0.0, 0.0, color[3] * 0.45];
-    out.push(inst_radii(
-        [
-            left + body_w * 0.5 - key_dot * 0.5,
-            top + body_h * 0.40 - key_dot * 0.5,
-            key_dot,
-            key_dot,
-        ],
-        cutout,
-        [key_dot * 0.5; 4],
-    ));
-    out.push(inst_radii(
-        [
-            left + body_w * 0.5 - stroke * 0.5,
-            top + body_h * 0.48,
-            stroke,
-            body_h * 0.18,
-        ],
-        cutout,
-        [stroke * 0.5; 4],
-    ));
-}
-
-fn emit_tool_arc(
-    out: &mut Vec<RectInstance>,
-    center: [f32; 2],
-    radius: [f32; 2],
-    start: f32,
-    end: f32,
-    segments: usize,
-    stroke: f32,
-    color: Color,
-) {
-    if segments == 0 {
-        return;
-    }
-    let mut prev = [
-        center[0] + start.cos() * radius[0],
-        center[1] + start.sin() * radius[1],
-    ];
-    for i in 1..=segments {
-        let t = i as f32 / segments as f32;
-        let angle = start + (end - start) * t;
-        let next = [
-            center[0] + angle.cos() * radius[0],
-            center[1] + angle.sin() * radius[1],
-        ];
-        let dx = next[0] - prev[0];
-        let dy = next[1] - prev[1];
-        let len = (dx * dx + dy * dy).sqrt() + stroke * 0.24;
-        if len > 0.0 {
-            emit_tool_bar(
-                out,
-                [(prev[0] + next[0]) * 0.5, (prev[1] + next[1]) * 0.5],
-                len,
-                stroke,
-                dy.atan2(dx),
-                color,
-            );
-        }
-        prev = next;
-    }
-}
-
-fn emit_tool_ring(
-    out: &mut Vec<RectInstance>,
-    center: [f32; 2],
-    radius: f32,
-    segments: usize,
-    stroke: f32,
-    color: Color,
-) {
-    emit_tool_arc(
-        out,
-        center,
-        [radius, radius],
-        0.0,
-        std::f32::consts::TAU,
-        segments,
-        stroke,
-        color,
-    );
-}
-
-fn emit_tool_eye_icon(
-    out: &mut Vec<RectInstance>,
-    rect: [f32; 4],
-    color: Color,
-    hidden: bool,
-    sf: f32,
-) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.25 * sf).max(1.0);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let eye_w = (w.min(h) * 0.72).max(14.0 * sf);
-    let eye_h = eye_w * 0.34;
-    let rx = eye_w * 0.5;
-    let ry = eye_h * 0.5;
-    let center = [cx, cy];
-    emit_tool_arc(
-        out,
-        center,
-        [rx, ry],
-        std::f32::consts::PI,
-        std::f32::consts::TAU,
-        8,
-        stroke,
-        color,
-    );
-    emit_tool_arc(
-        out,
-        center,
-        [rx, ry],
-        0.0,
-        std::f32::consts::PI,
-        8,
-        stroke,
-        color,
-    );
-    let iris = (eye_w * 0.18).max(3.3 * sf);
-    emit_tool_ring(out, center, iris, 12, stroke, color);
-    if hidden {
-        emit_tool_bar(
-            out,
-            [cx, cy],
-            eye_w * 1.02,
-            stroke * 1.18,
-            std::f32::consts::FRAC_PI_4,
-            color,
-        );
-    }
-}
-
-fn emit_tool_menu_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.55 * sf).max(1.0);
-    let len = (w.min(h) * 0.52).max(10.0 * sf);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    for offset in [-4.2 * sf, 0.0, 4.2 * sf] {
-        emit_tool_bar(out, [cx, cy + offset], len, stroke, 0.0, color);
-    }
-}
-
-fn emit_tool_list_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let stroke = (1.4 * sf).max(1.0);
-    let line_w = (w.min(h) * 0.42).max(8.0 * sf);
-    let dot = (2.0 * sf).max(stroke * 1.2);
-    let left = x + w * 0.34;
-    let cy = y + h * 0.5;
-    for offset in [-4.0 * sf, 0.0, 4.0 * sf] {
-        out.push(inst_radii(
-            [left - dot * 1.9, cy + offset - dot * 0.5, dot, dot],
-            color,
-            [dot * 0.5; 4],
-        ));
-        out.push(inst_radii(
-            [left, cy + offset - stroke * 0.5, line_w, stroke],
-            color,
-            [stroke * 0.5; 4],
-        ));
-    }
-}
-
-fn emit_tool_filter_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let stroke = (1.35 * sf).max(1.0).min(icon * 0.095);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let size = (icon * 0.60).max(12.5 * sf);
-    let left = cx - size * 0.5;
-    let top = cy - size * 0.5;
-    let right = cx + size * 0.5;
-    let top_y = top + size * 0.12;
-    let box_bottom_y = top + size * 0.29;
-    let neck_y = top + size * 0.62;
-    let stem_bottom_y = top + size * 0.89;
-    let neck_left_x = cx - size * 0.105;
-    let neck_right_x = cx + size * 0.105;
-    let top_left_x = left + size * 0.06;
-    let top_right_x = right - size * 0.06;
-    let radius = stroke * 0.5;
-
-    out.push(inst_radii(
-        [top_left_x, top_y, top_right_x - top_left_x, stroke],
-        color,
-        [radius; 4],
-    ));
-    out.push(inst_radii(
-        [
-            top_left_x - stroke * 0.5,
-            top_y,
-            stroke,
-            box_bottom_y - top_y,
-        ],
-        color,
-        [radius; 4],
-    ));
-    out.push(inst_radii(
-        [
-            top_right_x - stroke * 0.5,
-            top_y,
-            stroke,
-            box_bottom_y - top_y,
-        ],
-        color,
-        [radius; 4],
-    ));
-
-    let left_diag_dx = neck_left_x - top_left_x;
-    let left_diag_dy = neck_y - box_bottom_y;
-    let left_diag_len = (left_diag_dx * left_diag_dx + left_diag_dy * left_diag_dy).sqrt();
-    let right_diag_dx = top_right_x - neck_right_x;
-    let right_diag_dy = neck_y - box_bottom_y;
-    let right_diag_len = (right_diag_dx * right_diag_dx + right_diag_dy * right_diag_dy).sqrt();
-    emit_tool_bar(
-        out,
-        [
-            (top_left_x + neck_left_x) * 0.5,
-            (box_bottom_y + neck_y) * 0.5,
-        ],
-        left_diag_len,
-        stroke,
-        left_diag_dy.atan2(left_diag_dx),
-        color,
-    );
-    emit_tool_bar(
-        out,
-        [
-            (top_right_x + neck_right_x) * 0.5,
-            (box_bottom_y + neck_y) * 0.5,
-        ],
-        right_diag_len,
-        stroke,
-        (neck_y - box_bottom_y).atan2(neck_right_x - top_right_x),
-        color,
-    );
-
-    out.push(inst_radii(
-        [
-            neck_left_x - stroke * 0.5,
-            neck_y,
-            stroke,
-            stem_bottom_y - neck_y,
-        ],
-        color,
-        [radius; 4],
-    ));
-    out.push(inst_radii(
-        [
-            neck_right_x - stroke * 0.5,
-            neck_y,
-            stroke,
-            stem_bottom_y - neck_y - size * 0.08,
-        ],
-        color,
-        [radius; 4],
-    ));
-    emit_tool_bar(
-        out,
-        [
-            (neck_left_x + neck_right_x) * 0.5,
-            stem_bottom_y - size * 0.04,
-        ],
-        neck_right_x - neck_left_x + size * 0.05,
-        stroke,
-        -0.32,
-        color,
-    );
-}
-
-fn emit_tool_sort_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let size = (5.5 * sf).max(3.5);
-    let cx = x + w * 0.5;
-    out.push(inst_rounded_triangle(
-        [cx - size * 0.5, y + h * 0.36 - size * 0.5, size, size],
-        color,
-        true,
-        (0.7 * sf).max(0.5),
-    ));
-    out.push(inst_rounded_triangle(
-        [cx - size * 0.5, y + h * 0.64 - size * 0.5, size, size],
-        color,
-        false,
-        (0.7 * sf).max(0.5),
-    ));
-}
-
-fn emit_tool_history_icon(
-    out: &mut Vec<RectInstance>,
-    rect: [f32; 4],
-    color: Color,
-    undo: bool,
-    sf: f32,
-) {
-    let [x, y, w, h] = rect;
-    let icon = w.min(h);
-    let stroke = (1.65 * sf).max(1.15).min(icon * 0.11);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.54;
-    let radius = (icon * 0.26).max(stroke * 4.2);
-    let inner_ratio = ((radius - stroke) / radius).clamp(0.58, 0.86);
-    let sweep = std::f32::consts::TAU * 0.79;
-    let top_angle = -std::f32::consts::FRAC_PI_2;
-    let start = if undo { top_angle } else { top_angle - sweep };
-    let head = (icon * 0.17).max(stroke * 2.45);
-    let head_y = cy - radius;
-
-    out.push(inst_loading_spinner(
-        [cx - radius, cy - radius, radius * 2.0, radius * 2.0],
-        [0.0, 0.0, 0.0, 0.0],
-        color,
-        start,
-        sweep,
-        inner_ratio,
-        1.0,
-    ));
-    if undo {
-        emit_tool_arrow_head(out, [cx - radius * 0.12, head_y], head, "left", color, sf);
-    } else {
-        emit_tool_arrow_head(out, [cx + radius * 0.12, head_y], head, "right", color, sf);
-    }
-}
-
-fn emit_tool_pause_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let bar_w = (2.6 * sf).max(1.5);
-    let bar_h = (w.min(h) * 0.45).max(9.0 * sf);
-    let gap = (3.3 * sf).max(2.0);
-    let cx = x + w * 0.5;
-    let top = y + (h - bar_h) * 0.5;
-    let radius = (0.9 * sf).max(0.6);
-    for left in [cx - gap * 0.5 - bar_w, cx + gap * 0.5] {
-        out.push(inst_radii([left, top, bar_w, bar_h], color, [radius; 4]));
-    }
-}
-
-fn emit_tool_stop_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let size = (w.min(h) * 0.42).max(8.0 * sf);
-    let radius = (1.4 * sf).max(0.8);
-    out.push(inst_radii(
-        [x + (w - size) * 0.5, y + (h - size) * 0.5, size, size],
-        color,
-        [radius; 4],
-    ));
-}
-
-fn emit_tool_save_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let size = (w.min(h) * 0.52).max(10.0 * sf);
-    let left = x + (w - size) * 0.5;
-    let top = y + (h - size) * 0.5;
-    let stroke = (1.25 * sf).max(1.0);
-    let radius = (1.2 * sf).max(0.75);
-    out.push(inst_radii([left, top, size, size], color, [radius; 4]));
-    out.push(inst_radii(
-        [
-            left + stroke * 1.5,
-            top + stroke * 1.4,
-            size * 0.46,
-            stroke * 2.2,
-        ],
-        [0.0, 0.0, 0.0, color[3] * 0.55],
-        [stroke * 0.4; 4],
-    ));
-    out.push(inst_radii(
-        [
-            left + stroke * 1.5,
-            top + size - stroke * 3.0,
-            size - stroke * 3.0,
-            stroke * 1.6,
-        ],
-        [0.0, 0.0, 0.0, color[3] * 0.55],
-        [stroke * 0.4; 4],
-    ));
-}
-
-fn emit_tool_more_icon(out: &mut Vec<RectInstance>, rect: [f32; 4], color: Color, sf: f32) {
-    let [x, y, w, h] = rect;
-    let dot = (2.2 * sf).max(1.4);
-    let gap = (4.2 * sf).max(dot * 1.6);
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    for offset in [-gap, 0.0, gap] {
-        out.push(inst_radii(
-            [cx + offset - dot * 0.5, cy - dot * 0.5, dot, dot],
-            color,
-            [dot * 0.5; 4],
         ));
     }
 }
@@ -17485,6 +16603,51 @@ mod tests {
     }
 
     #[test]
+    fn rotated_line_segments_keep_their_full_extent_in_the_line_fast_path() {
+        fn contains(clip: [f32; 4], p: [f32; 2]) -> bool {
+            p[0] >= clip[0] && p[0] <= clip[2] && p[1] >= clip[1] && p[1] <= clip[3]
+        }
+        // A vertical stroke: its unrotated box is a short horizontal band.
+        let (start, end) = ([50.0, 10.0], [50.0, 40.0]);
+        let mut out = Vec::new();
+        push_line_segment(&mut out, start, end, 1.5, [1.0; 4]);
+        let unclipped = line_segment_instance_from_rect(out[0]);
+        assert!(contains(unclipped.clip, start) && contains(unclipped.clip, end));
+
+        // A paint clip that contains the stroke (e.g. a scroll area) must not cut it.
+        apply_paint_clip(
+            &mut out,
+            Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 100.0,
+            }),
+        );
+        let scrolled = line_segment_instance_from_rect(out[0]);
+        assert!(contains(scrolled.clip, start) && contains(scrolled.clip, end));
+
+        // A paint clip that cuts the stroke clips in screen space.
+        apply_paint_clip(
+            &mut out,
+            Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 25.0,
+            }),
+        );
+        let cut = line_segment_instance_from_rect(out[0]);
+        assert!(contains(cut.clip, start));
+        assert!(!contains(cut.clip, end));
+        assert!(
+            (cut.clip[3] - 26.0).abs() < 0.01,
+            "clip bottom: {:?}",
+            cut.clip
+        );
+    }
+
+    #[test]
     fn line_path_rejects_featureful_capsules() {
         let mut axis_aligned = inst_radii([10.0, 20.0, 160.0, 3.0], [0.2, 0.4, 0.8, 1.0], [1.5; 4]);
         axis_aligned.transform2[3] = 1.0;
@@ -18487,7 +17650,7 @@ mod tests {
         let rect = [0.0, 0.0, 46.0, 34.0];
         let color = [0.9, 0.9, 0.9, 1.0];
         let mut generic = Vec::new();
-        emit_tool_copy_icon(&mut generic, rect, color, 1.0);
+        builtin_icons::emit_builtin_icon(&mut generic, "copy", rect, color, 1.0);
 
         let mut restore = node("restore", WidgetKind::IconButton);
         restore.css_types.push("WindowMaximize".to_string());

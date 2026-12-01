@@ -5,12 +5,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS
 from .terminal import TerminalEvent
 
 _AGENT_SESSION_SCHEMA_VERSION = 1
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class AgentSessionLogEntry:
     """Append-only agent session event or transcript entry."""
 
@@ -34,7 +35,7 @@ class AgentSessionLogEntry:
         return payload
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class AgentSessionRecord:
     """Serializable ownership and runtime state for an agent session."""
 

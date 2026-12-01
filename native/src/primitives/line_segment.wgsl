@@ -68,10 +68,18 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: LineSegmentInstance) -> VertOu
     return out;
 }
 
+// Coverage fades over 1 px outside the capsule (`1 - sdf`), so a stroke reads
+// about 1 px wider than its geometry. Keep the geometric floor small so callers
+// that compensate for that (e.g. built-in icons) can draw ~1.25 px hairlines;
+// the old 0.5 floor forced every line to read at least ~2 px wide.
+const MIN_HALF_WIDTH: f32 = 0.125;
+
 fn capsule_sdf(p: vec2<f32>, half_size: vec2<f32>) -> f32 {
-    let radius = max(half_size.y, 0.5);
+    let radius = max(half_size.y, MIN_HALF_WIDTH);
     let half_len = max(half_size.x - radius, 0.0);
-    let q = vec2<f32>(abs(p.x) - half_len, p.y);
+    // Both axes are mirrored: without abs(p.y), every pixel on one side of the
+    // centerline counted as inside, thickening lines by the 1 px AA pad.
+    let q = vec2<f32>(abs(p.x) - half_len, abs(p.y));
     return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
@@ -86,7 +94,7 @@ fn fs_main(in: VertOut) -> @location(0) vec4<f32> {
         discard;
     }
     let p = in.local_px - in.half_size;
-    let sdf = capsule_sdf(p, max(in.half_size, vec2<f32>(0.5, 0.5)));
+    let sdf = capsule_sdf(p, max(in.half_size, vec2<f32>(MIN_HALF_WIDTH, MIN_HALF_WIDTH)));
     let a = clamp(1.0 - sdf, 0.0, 1.0) * in.color.a;
     if (a < 0.001) {
         discard;

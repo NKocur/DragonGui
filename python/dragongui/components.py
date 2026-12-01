@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS, zip_strict
 from .runtime import AppHandle
 from .vdom import VNode, diff, retain_old_ids, shallow_value_equal, widget_to_vnode
 from .widgets import _BuildContext, Container, Widget, Window, _walk_widget_tree
@@ -65,7 +66,7 @@ class ComponentDefinition:
         return ComponentInstance(self, args=args, kwargs=kwargs, key=key)
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class ComponentInstance:
     definition: ComponentDefinition
     args: tuple[object, ...] = ()
@@ -235,7 +236,7 @@ def _sync_widget_tree_from_vnode(widget: Widget, vnode: VNode) -> bool:
         return changed
     if len(widget.children) != len(vnode.children):
         raise RuntimeError("component widget tree and VNode tree diverged")
-    for child, child_vnode in zip(widget.children, vnode.children, strict=True):
+    for child, child_vnode in zip_strict(widget.children, vnode.children):
         changed = _sync_widget_tree_from_vnode(child, child_vnode) or changed
     return changed
 

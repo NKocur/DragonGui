@@ -11,7 +11,16 @@ from dataclasses import dataclass
 import math
 from types import MappingProxyType
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Final, TypeAlias
+import sys
+from typing import TYPE_CHECKING, Final, Union
+
+from ._compat import DATACLASS_SLOTS
+
+if TYPE_CHECKING:
+    if sys.version_info >= (3, 10):
+        from typing import TypeAlias
+    else:
+        from typing_extensions import TypeAlias
 
 
 BUILTIN_ICONS: Final[frozenset[str]] = frozenset(
@@ -92,7 +101,7 @@ ICON_ALIASES: Final = MappingProxyType(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class IconResolution:
     """Result of resolving a semantic icon name to native built-in geometry."""
 
@@ -112,7 +121,7 @@ def _finite_pair(point: Sequence[object]) -> tuple[float, float]:
     return pair
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class IconStroke:
     """One tintable polyline in an :class:`IconResource`."""
 
@@ -130,7 +139,7 @@ class IconStroke:
         return {"points": [list(point) for point in self.points], "closed": self.closed}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class IconResource:
     """Bounded monochrome vector geometry for an application icon override."""
 
@@ -180,7 +189,7 @@ class IconResource:
         }
 
 
-IconThemeValue: TypeAlias = IconResource | str
+IconThemeValue: TypeAlias = Union[IconResource, str]
 
 
 def serialize_icon_theme(theme: Mapping[str, IconThemeValue]) -> dict[str, object]:

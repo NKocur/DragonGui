@@ -5,10 +5,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyAny;
+use pyo3::types::{PyAny, PyByteArray, PyBytes, PyMemoryView, PySlice};
 use serde_json::Value;
 use winit::event_loop::EventLoopProxy;
 
@@ -1608,6 +1607,17 @@ impl NativeCommandSender {
         self.bridge.drain().len()
     }
 
+    /// Run a payload through the native byte-copy path and hand the copy back.
+    #[pyo3(name = "_copy_bytes_for_test")]
+    fn py_copy_bytes_for_test<'py>(
+        &self,
+        py: Python<'py>,
+        data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = byte_buffer_from_py(data, "test payload")?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
     fn enqueue_set_prop(&self, id: String, prop: String, value: &Bound<'_, PyAny>) -> PyResult<()> {
         self.enqueue(Command::SetProp {
             id,
@@ -3191,17 +3201,83 @@ fn byte_buffers_from_py_iterable(
     Ok(buffers)
 }
 
+/// Copy a bytes-like Python object into native memory.
+///
+/// The extension targets the 3.9 stable ABI, which has no `Py_buffer` access
+/// (that arrives in 3.11). Buffer exporters other than `bytes`/`bytearray` are
+/// therefore read through a `memoryview` and slice-assigned straight into the
+/// destination `Vec`, so every input is still copied exactly once.
 fn byte_buffer_from_py(value: &Bound<'_, PyAny>, context: &str) -> PyResult<Vec<u8>> {
-    let buffer = PyBuffer::<u8>::get(value).map_err(|_| {
+    let unsupported = || {
         PyTypeError::new_err(format!(
             "{context} must expose the Python buffer protocol as unsigned bytes; pass bytes, bytearray, or memoryview(...).cast('B')"
         ))
-    })?;
-    buffer.to_vec(value.py()).map_err(|err| {
+    };
+    if let Ok(bytes) = value.cast::<PyBytes>() {
+        return Ok(bytes.as_bytes().to_vec());
+    }
+    if let Ok(array) = value.cast::<PyByteArray>() {
+        return Ok(array.to_vec());
+    }
+
+    let view = PyMemoryView::from(value).map_err(|_| unsupported())?;
+    let format: String = view.getattr("format")?.extract()?;
+    if !is_unsigned_byte_format(&format) {
+        return Err(unsupported());
+    }
+    let ndim: usize = view.getattr("ndim")?.extract()?;
+    let source = if format == "B" && ndim == 1 {
+        view.into_any()
+    } else {
+        match view.call_method1("cast", ("B",)) {
+            Ok(flat) => flat,
+            // cast() needs C-contiguous memory; tobytes() gathers any layout.
+            Err(_) => {
+                let gathered = view.call_method0("tobytes")?;
+                return Ok(gathered.cast::<PyBytes>()?.as_bytes().to_vec());
+            }
+        }
+    };
+    let len: usize = source.getattr("nbytes")?.extract()?;
+    let mut out = vec![0u8; len];
+    if len == 0 {
+        return Ok(out);
+    }
+    copy_into_native(&source, &mut out).map_err(|err| {
         PyTypeError::new_err(format!(
             "failed to copy {context} into native memory: {err}"
         ))
-    })
+    })?;
+    Ok(out)
+}
+
+fn copy_into_native(source: &Bound<'_, PyAny>, out: &mut [u8]) -> PyResult<()> {
+    // CPython's PyBUF_WRITE flag; stable since 3.3 and not exposed by pyo3-ffi
+    // for limited-API builds older than 3.11.
+    const PYBUF_WRITE: std::os::raw::c_int = 0x200;
+    let py = source.py();
+    // SAFETY: the memoryview borrows `out` only inside this function. It is
+    // released before returning, so no Python reference can outlive `out`.
+    let target = unsafe {
+        Bound::from_owned_ptr_or_err(
+            py,
+            pyo3::ffi::PyMemoryView_FromMemory(
+                out.as_mut_ptr().cast(),
+                out.len() as pyo3::ffi::Py_ssize_t,
+                PYBUF_WRITE,
+            ),
+        )?
+    };
+    let copied = target.set_item(PySlice::full(py), source);
+    target.call_method0("release")?;
+    copied
+}
+
+/// Byte-sized struct formats `PyBuffer::<u8>` accepted: `B` or `c`, with an
+/// optional byte-order prefix (irrelevant for single bytes).
+fn is_unsigned_byte_format(format: &str) -> bool {
+    let code = format.trim_start_matches(['@', '=', '<', '>', '!']);
+    matches!(code, "B" | "c") && format.len() - code.len() <= 1
 }
 
 const MANAGED_IMAGE_MAX_ENCODED_BYTES: usize = 16 * 1024 * 1024;

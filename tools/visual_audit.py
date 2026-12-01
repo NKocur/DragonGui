@@ -882,7 +882,8 @@ def validate_layout_resize_round_trip(start_path: Path, final_path: Path) -> lis
             if first_rect is not None and second_rect is not None:
                 equal = all(
                     abs(left - right) <= 0.75
-                    for left, right in zip(first_rect, second_rect, strict=True)
+                    # _snapshot_rect always yields 4 values, so plain zip is exact.
+                    for left, right in zip(first_rect, second_rect)
                 )
             else:
                 left = safe_float(first_value, float("nan"))

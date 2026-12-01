@@ -612,7 +612,7 @@ Package facts:
 - Rust crate: `dragongui-native`
 - Python source directory: `python`
 - Native source directory: `native`
-- Python requirement: `>=3.11`
+- Python requirement: `>=3.9`
 
 Optional dependency groups:
 

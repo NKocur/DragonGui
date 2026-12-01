@@ -19,6 +19,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS
 from .widgets import HtmlReport, _AUTO_PARENT, Container
 
 _XTERM_VERSION = "5.5.0"
@@ -26,7 +27,7 @@ _ASSET_PACKAGE = "dragongui.assets.terminal"
 _TERMINAL_EVENT_SCHEMA_VERSION = 1
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class TerminalCommand:
     """Normalized terminal command information."""
 
@@ -60,7 +61,7 @@ class TerminalCommand:
         return subprocess.list2cmdline(self.argv)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class TerminalEvent:
     """Structured terminal bridge event for lifecycle and output consumers."""
 
@@ -83,7 +84,7 @@ class TerminalEvent:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class TerminalTranscriptEntry:
     """Append-only terminal transcript chunk independent of rendered xterm state."""
 

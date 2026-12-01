@@ -12,6 +12,7 @@ import subprocess
 import time
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS
 from .agent_messages import AgentEnvelopeParser, AgentMessage
 from .widgets import Container, HtmlReport, Widget, _AUTO_PARENT, _walk_widget_tree
 
@@ -78,7 +79,7 @@ _NODE_GRAPH_PORT_TYPE_COLORS: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeEvent:
     """Schema-versioned runtime event emitted by a live node graph session."""
 
@@ -116,7 +117,7 @@ class NodeGraphRuntimeEvent:
         return payload
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphRuntimeHandle:
     """Live runtime object state owned by a node graph runtime session."""
 
@@ -179,7 +180,7 @@ class NodeGraphRuntimeHandle:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeObject:
     """Registry record for a graph-owned runtime object."""
 
@@ -201,7 +202,7 @@ class NodeGraphRuntimeObject:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeObjectRef:
     """Reference from a graph node to a named runtime object."""
 
@@ -291,7 +292,7 @@ class NodeGraphObjectRegistry:
         return len(self._objects)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphNodeBinding:
     """Runtime-facing description of one graph node."""
 
@@ -317,7 +318,7 @@ class NodeGraphNodeBinding:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphSectionBinding:
     """Runtime-facing description of one graph section."""
 
@@ -341,7 +342,7 @@ class NodeGraphSectionBinding:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeEdgeBinding:
     """Runtime-facing directed connection between two graph ports."""
 
@@ -367,7 +368,7 @@ class NodeGraphRuntimeEdgeBinding:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeViewBinding:
     """Runtime-facing view binding for an observable graph node."""
 
@@ -396,7 +397,7 @@ class NodeGraphRuntimeViewBinding:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphRuntimeBinding:
     """Static binding plan that maps graph structure to runtime objects."""
 
@@ -1455,7 +1456,7 @@ class NodeGraphRuntimeSession:
     snapshot = to_dict
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphFlowRun:
     """Result of a non-destructive primitive node graph flow run."""
 
@@ -1479,7 +1480,7 @@ class NodeGraphFlowRun:
         }
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphPort:
     """One input or output socket on a node graph node."""
 
@@ -1489,7 +1490,7 @@ class NodeGraphPort:
     port_type: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphNode:
     """Node model used by :class:`NodeGraph`."""
 
@@ -1506,7 +1507,7 @@ class NodeGraphNode:
     data: dict[str, object] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class NodeGraphEdge:
     """Connection from one node output port to another node input port."""
 
@@ -1520,7 +1521,7 @@ class NodeGraphEdge:
     data: dict[str, object] | None = None
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphTemplate:
     """Palette template for creating a node graph node."""
 
@@ -1536,7 +1537,7 @@ class NodeGraphTemplate:
 
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphBindingTarget:
     """Unified transient GUI binding target exposed to node graph inspectors."""
 
@@ -1557,7 +1558,7 @@ class NodeGraphBindingTarget:
     data: dict[str, object] | None = None
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphWidgetTarget:
     """Transient GUI widget target exposed to Widget Sink node editors."""
 
@@ -1572,7 +1573,7 @@ class NodeGraphWidgetTarget:
     widget: Any | None = None
     data: dict[str, object] | None = None
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphActionTarget:
     """Transient GUI action target exposed to section inspectors."""
 
@@ -1584,7 +1585,7 @@ class NodeGraphActionTarget:
     callback: Callable[[str, str], object] | None = None
     data: dict[str, object] | None = None
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class NodeGraphSection:
     """Visual section region that groups nodes by purpose or runtime scope."""
 

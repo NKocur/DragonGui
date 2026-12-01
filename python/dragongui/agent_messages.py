@@ -5,12 +5,14 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from ._compat import DATACLASS_SLOTS
+
 _AGENT_MESSAGE_SCHEMA_VERSION = 1
 _REQUIRED_FIELDS = ("to", "from", "type", "id")
 _QUEUE_STATUSES = {"queued", "held", "delivered", "failed"}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class AgentMessage:
     """Parsed agent-to-agent text envelope."""
 
@@ -52,7 +54,7 @@ class AgentMessage:
         }
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class AgentEnvelopeParseEvent:
     """Parser event for accepted, partial, malformed, or duplicate envelopes."""
 
@@ -149,7 +151,7 @@ class AgentEnvelopeParser:
         )
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class AgentRouterQueueItem:
     """Delivery-state record for one parsed agent message."""
 

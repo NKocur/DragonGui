@@ -3,12 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS
+
 DEFAULT_TABLE_SAMPLE_ROWS = 2048
 MAX_CELL_CHARS = 80
 _MISSING = object()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **DATACLASS_SLOTS)
 class DataFrameSummary:
     kind: str
     columns: tuple[str, ...]

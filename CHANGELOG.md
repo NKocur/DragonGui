@@ -3,6 +3,26 @@
 All notable changes to DragonGUI are documented here. The project follows
 [Semantic Versioning](https://semver.org/) from version 1.0.0 onward.
 
+## [1.1.1] - 2026-12-01
+
+### Added
+
+- Added a macOS-style settings demo with live accent color switching.
+
+### Changed
+
+- Python 3.9 or newer is now supported (previously 3.12). Wheels target the
+  CPython 3.9 stable ABI, so one wheel per platform covers Python 3.9 through 3.13.
+- Redrew the built-in icon set as consistent line icons with a lighter,
+  size-aware stroke and rounded caps.
+
+### Fixed
+
+- Vertical and diagonal strokes in icons, custom `IconResource` icons, and
+  `PaintWidget` lines are no longer clipped to a thin horizontal band.
+- Lines drawn through the fast line path render at their requested width
+  instead of about 1 px wider, and widths below 1 px are no longer forced to ~2 px.
+
 ## [1.1.0] - 2026-12-01
 
 ### Added
@@ -76,3 +96,4 @@ First stable production release.
 [1.0.5]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.5
 [1.0.6]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.6
 [1.1.0]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.0
+[1.1.1]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.1

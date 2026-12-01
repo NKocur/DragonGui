@@ -17,9 +17,11 @@ import re
 import tempfile
 import threading
 import time
-from typing import Any, ClassVar, Self
+import sys
+from typing import TYPE_CHECKING, Any, ClassVar, Optional, Union
 import webbrowser
 
+from ._compat import zip_strict
 from ._widget_capabilities import (
     supported_parts_by_python_kind,
     supported_parts_for_widget,
@@ -31,6 +33,12 @@ from .dataframe import (
     extract_table_sample,
     summarize_frame,
 )
+
+if TYPE_CHECKING:
+    if sys.version_info >= (3, 11):
+        from typing import Self
+    else:
+        from typing_extensions import Self
 
 _INCLUDE_STARTUP_RESOURCE_PAYLOADS: ContextVar[bool] = ContextVar(
     "dragongui_include_startup_resource_payloads",
@@ -626,9 +634,9 @@ FloatCallback = Callable[[float], None]
 RangeCallback = Callable[[tuple[float, float]], None]
 StringCallback = Callable[[str], None]
 ColorCallback = Callable[[tuple[int, ...]], None]
-BadgeValue = str | int | None
-LedColorValue = str | Sequence[object]
-DropAcceptValue = str | Sequence[str] | None
+BadgeValue = Union[str, int, None]
+LedColorValue = Union[str, Sequence[object]]
+DropAcceptValue = Union[str, Sequence[str], None]
 
 
 @dataclass(frozen=True)
@@ -683,7 +691,7 @@ class HeatmapCell:
     y_label: str | None = None
 
 
-HeatmapHoverCallback = Callable[[HeatmapCell | None], None]
+HeatmapHoverCallback = Callable[[Optional[HeatmapCell]], None]
 
 
 @dataclass(frozen=True)
@@ -695,7 +703,7 @@ class BarChartBar:
     value: float
 
 
-BarChartHoverCallback = Callable[[BarChartBar | None], None]
+BarChartHoverCallback = Callable[[Optional[BarChartBar]], None]
 
 
 @dataclass(frozen=True)
@@ -1759,7 +1767,7 @@ class MeasureConstraints:
         return Size(width, height)
 
 
-PaintColor = str | Sequence[object]
+PaintColor = Union[str, Sequence[object]]
 
 
 def _paint_color_value(value: PaintColor | None, name: str) -> object | None:
@@ -2649,8 +2657,8 @@ class WorkbenchMain(ScrollArea):
             parent=parent,
         )
 
-GridTrackValue = int | float | str | Mapping[str, object]
-GridTrackTemplate = Sequence[GridTrackValue] | str
+GridTrackValue = Union[int, float, str, Mapping[str, object]]
+GridTrackTemplate = Union[Sequence[GridTrackValue], str]
 
 
 def _grid_track_number(value: object, name: str, *, positive: bool = False) -> int | float:
@@ -3021,7 +3029,7 @@ class FlowLayout(Container):
         return p
 
 
-SplitterSize = int | float | str | None
+SplitterSize = Union[int, float, str, None]
 
 
 def _normalize_splitter_orientation(value: str) -> str:
@@ -5160,7 +5168,7 @@ class LogView(Widget):
         }
 
 
-TemporalValue = str | _Date | _Time | _DateTime
+TemporalValue = Union[str, _Date, _Time, _DateTime]
 
 
 def _format_time_iso(value: _Time) -> str:
@@ -5968,12 +5976,12 @@ class DragVector(FlowLayout):
             raise ValueError("DragVector labels must match value length")
         self.min_values = self._component_values(min, len(values), "min")
         self.max_values = self._component_values(max, len(values), "max")
-        for min_value, max_value in zip(self.min_values, self.max_values, strict=True):
+        for min_value, max_value in zip_strict(self.min_values, self.max_values):
             if min_value is not None and max_value is not None and max_value < min_value:
                 raise ValueError("DragVector max values must be greater than or equal to min values")
         self.value = tuple(
             self._clamp_component(component, min_value, max_value)
-            for component, min_value, max_value in zip(values, self.min_values, self.max_values, strict=True)
+            for component, min_value, max_value in zip_strict(values, self.min_values, self.max_values)
         )
         self.step_values = self._component_values(step, len(values), "step", default=1.0)
         self.speed_values = self._component_values(
@@ -6131,10 +6139,10 @@ class DragVector(FlowLayout):
             raise ValueError("DragVector values must be finite")
         next_values = tuple(
             self._clamp_component(component, min_value, max_value)
-            for component, min_value, max_value in zip(values, self.min_values, self.max_values, strict=True)
+            for component, min_value, max_value in zip_strict(values, self.min_values, self.max_values)
         )
         self.value = next_values
-        for number, component_value in zip(self._number_widgets, self.value, strict=True):
+        for number, component_value in zip_strict(self._number_widgets, self.value):
             number.set_value(component_value)
         if notify and self.on_change is not None and not self.disabled:
             self.on_change(self.value)
@@ -8406,7 +8414,7 @@ def _normalize_pie_data(
 
     pairs: list[tuple[str, float]] = []
     finite_count = 0
-    for label, value in zip(label_items, value_items, strict=True):
+    for label, value in zip_strict(label_items, value_items):
         if not math.isfinite(value):
             continue
         finite_count += 1
@@ -8460,7 +8468,7 @@ def _pie_from_frame(
         raise ValueError("PieChart category and value columns must have the same length")
 
     grouped: dict[str, list[float]] = {}
-    for label, number in zip(categories, values, strict=True):
+    for label, number in zip_strict(categories, values):
         if not math.isfinite(number):
             continue
         if number < 0:
@@ -9288,11 +9296,10 @@ class BarChart(Widget):
                     "values": list(values),
                     "color": color,
                 }
-                for label, values, color in zip(
+                for label, values, color in zip_strict(
                     self._chart.series_labels,
                     self._chart.values,
                     self._chart.colors,
-                    strict=True,
                 )
             ],
             "events": ["change"] if self.on_hover is not None else [],

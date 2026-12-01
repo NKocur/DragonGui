@@ -7,6 +7,7 @@ import re
 import time
 from typing import Any
 
+from ._compat import DATACLASS_SLOTS
 from ._backend import native_event_loop_available, run_document
 from .components import ComponentInstance, render_component_window
 from .icons import IconThemeValue, serialize_icon_theme
@@ -58,7 +59,7 @@ def _image_resource_data(value: object) -> bytes:
     return data
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class LoadingScreen:
     """Native startup loading screen configuration."""
 
@@ -119,7 +120,7 @@ def _stylesheet_identifier(value: object) -> str:
     return value
 
 
-@dataclass(slots=True)
+@dataclass(**DATACLASS_SLOTS)
 class App:
     """Top-level application object."""
 

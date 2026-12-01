@@ -13,7 +13,7 @@ experimental preview outside the stable API guarantee; see
 
 ## Installation
 
-DragonGUI requires Python 3.12 or 3.13. Install the prebuilt wheel from PyPI:
+DragonGUI requires Python 3.9 or newer. Install the prebuilt wheel from PyPI:
 
 ```bash
 python -m pip install dragongui
@@ -534,11 +534,11 @@ Python widgets / components
 
 ## Requirements
 
-- Python >= 3.12
+- Python >= 3.9
 - A Rust toolchain when building from source (not when installing a wheel)
 - Windows, macOS, or Linux with a GPU backend supported by `wgpu`
 
-CI runs Python 3.12 and 3.13 tests, Rust checks on Windows, macOS, and Linux,
+CI runs Python 3.9 through 3.13 tests, Rust checks on Windows, macOS, and Linux,
 supply-chain checks, and release metadata validation. The release workflow
 builds and smoke-tests Windows x86-64, Linux x86-64, macOS Intel, and macOS
 Apple Silicon wheels before publishing.
