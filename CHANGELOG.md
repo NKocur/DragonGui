@@ -3,6 +3,15 @@
 All notable changes to DragonGUI are documented here. The project follows
 [Semantic Versioning](https://semver.org/) from version 1.0.0 onward.
 
+## [1.1.2] - 2026-12-02
+
+### Added
+
+- Set `DRAGONGUI_PROFILE=pi` to enable Raspberry Pi GPU limits and select GL/GLES by default. The profile requests up to four color attachments, bounded by the adapter's limit. Leave the profile unset for the desktop defaults.
+- On Linux, the Pi profile supports X11 and Wayland selection through `DRAGONGUI_WINDOW_BACKEND`. Set `DRAGONGUI_WGPU_BACKEND=vulkan` to use Vulkan with the Pi limits.
+
+Two- and four-attachment regression tests passed on Windows. Rendering on a physical Raspberry Pi still needs verification.
+
 ## [1.1.1] - 2026-12-01
 
 ### Added
@@ -97,3 +106,4 @@ First stable production release.
 [1.0.6]: https://github.com/NKocur/DragonGui/releases/tag/v1.0.6
 [1.1.0]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.0
 [1.1.1]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.1
+[1.1.2]: https://github.com/NKocur/DragonGui/releases/tag/v1.1.2

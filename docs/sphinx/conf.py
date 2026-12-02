@@ -20,7 +20,7 @@ copyright = "2026, DragonGUI contributors"
 try:
     release = importlib_metadata.version("dragongui")
 except importlib_metadata.PackageNotFoundError:
-    release = "1.1.1"
+    release = "1.1.2"
 
 extensions = [
     "myst_parser",
