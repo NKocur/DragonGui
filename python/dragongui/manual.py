@@ -4860,6 +4860,13 @@ Renderer tuning:
   Windows this commonly selects Vulkan when available because its pipeline
   startup is substantially faster than DX12 on some drivers.
 - `DRAGONGUI_WGPU_BACKEND=auto|dx12|vulkan|gl` overrides backend selection.
+- `DRAGONGUI_PROFILE=pi` opts into GPU limits for lower-capability adapters and
+  defaults to GL/GLES. The attachment limit is at most four and is lowered to
+  match the adapter. Leave the profile unset for desktop GPU defaults.
+- For an X11 Pi desktop, use `DRAGONGUI_WINDOW_BACKEND=x11`. The Pi profile
+  also accepts `wayland` or `auto`. By default, GL prefers X11 when DISPLAY is set.
+  To use Vulkan with Pi limits, set both `DRAGONGUI_PROFILE=pi` and
+  `DRAGONGUI_WGPU_BACKEND=vulkan`.
   `dx12` is Windows-only. `gl` can use substantially less memory on some
   systems, but may reduce live-update throughput and may not support window
   screenshots; treat it as an opt-in compatibility/low-memory mode.

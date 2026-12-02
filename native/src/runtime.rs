@@ -2559,8 +2559,33 @@ fn choose_wgpu_memory_hints(requested: Option<&str>) -> (wgpu::MemoryHints, &'st
     }
 }
 
-fn platform_default_wgpu_backends() -> (wgpu::Backends, &'static str) {
-    (wgpu::Backends::default(), "auto")
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GpuProfile {
+    Desktop,
+    Pi,
+}
+
+impl GpuProfile {
+    fn from_env() -> Self {
+        Self::from_setting(std::env::var("DRAGONGUI_PROFILE").ok().as_deref())
+    }
+
+    fn from_setting(setting: Option<&str>) -> Self {
+        if setting.is_some_and(|value| value.trim().eq_ignore_ascii_case("pi")) {
+            Self::Pi
+        } else {
+            Self::Desktop
+        }
+    }
+
+    fn required_limits(self, adapter: &wgpu::Limits) -> wgpu::Limits {
+        match self {
+            Self::Desktop => wgpu::Limits::default(),
+            Self::Pi => wgpu::Limits::downlevel_defaults()
+                .using_resolution(adapter.clone())
+                .or_worse_values_from(adapter),
+        }
+    }
 }
 
 fn pipeline_cache_path(adapter_info: &wgpu::AdapterInfo) -> Option<PathBuf> {
@@ -2596,7 +2621,10 @@ fn pipeline_cache_path(adapter_info: &wgpu::AdapterInfo) -> Option<PathBuf> {
     Some(directory.join(format!("{key}_dragongui.bin")))
 }
 
-fn choose_wgpu_backends(requested: Option<&str>) -> (wgpu::Backends, &'static str) {
+fn choose_wgpu_backends(
+    profile: GpuProfile,
+    requested: Option<&str>,
+) -> (wgpu::Backends, &'static str) {
     match requested
         .map(str::trim)
         .map(str::to_ascii_lowercase)
@@ -2606,7 +2634,8 @@ fn choose_wgpu_backends(requested: Option<&str>) -> (wgpu::Backends, &'static st
         Some("dx12") | Some("directx12") => (wgpu::Backends::DX12, "dx12"),
         Some("vulkan") => (wgpu::Backends::VULKAN, "vulkan"),
         Some("gl") | Some("opengl") | Some("gles") => (wgpu::Backends::GL, "gl"),
-        _ => platform_default_wgpu_backends(),
+        _ if profile == GpuProfile::Pi => (wgpu::Backends::GL, "gl"),
+        _ => (wgpu::Backends::default(), "auto"),
     }
 }
 
@@ -8511,14 +8540,60 @@ mod style_patch_tests {
 
     #[test]
     fn wgpu_backend_policy_supports_platform_default_and_explicit_overrides() {
-        assert_eq!(choose_wgpu_backends(Some("auto")).1, "auto");
-        assert_eq!(choose_wgpu_backends(Some("dx12")).1, "dx12");
-        assert_eq!(choose_wgpu_backends(Some("vulkan")).1, "vulkan");
-        assert_eq!(choose_wgpu_backends(Some("opengl")).1, "gl");
-        assert!(choose_wgpu_backends(Some("gl"))
+        assert_eq!(
+            choose_wgpu_backends(GpuProfile::Desktop, Some("auto")).1,
+            "auto"
+        );
+        assert_eq!(
+            choose_wgpu_backends(GpuProfile::Desktop, Some("dx12")).1,
+            "dx12"
+        );
+        assert_eq!(
+            choose_wgpu_backends(GpuProfile::Desktop, Some("vulkan")).1,
+            "vulkan"
+        );
+        assert_eq!(
+            choose_wgpu_backends(GpuProfile::Desktop, Some("opengl")).1,
+            "gl"
+        );
+        assert!(choose_wgpu_backends(GpuProfile::Desktop, Some("gl"))
             .0
             .contains(wgpu::Backends::GL));
-        assert_eq!(choose_wgpu_backends(None).1, "auto");
+        assert_eq!(choose_wgpu_backends(GpuProfile::Desktop, None).1, "auto");
+    }
+
+    #[test]
+    fn pi_gpu_profile_is_opt_in_and_respects_backend_override() {
+        assert!(GpuProfile::from_setting(None) == GpuProfile::Desktop);
+        assert!(GpuProfile::from_setting(Some("desktop")) == GpuProfile::Desktop);
+        let profile = GpuProfile::from_setting(Some("pi"));
+        assert_eq!(choose_wgpu_backends(profile, None).0, wgpu::Backends::GL);
+        assert_eq!(
+            choose_wgpu_backends(profile, Some("vulkan")).0,
+            wgpu::Backends::VULKAN
+        );
+        assert_eq!(
+            choose_wgpu_backends(profile, Some("auto")).0,
+            wgpu::Backends::default()
+        );
+    }
+
+    #[test]
+    fn pi_gpu_limits_fit_hardware_and_software_adapters() {
+        for attachments in [2, 4, 8] {
+            let adapter = wgpu::Limits {
+                max_color_attachments: attachments,
+                min_uniform_buffer_offset_alignment: 512,
+                ..wgpu::Limits::default()
+            };
+            let requested = GpuProfile::Pi.required_limits(&adapter);
+            assert!(requested.check_limits(&adapter));
+            assert_eq!(requested.max_color_attachments, attachments.min(4));
+            assert_eq!(
+                GpuProfile::Desktop.required_limits(&adapter),
+                wgpu::Limits::default()
+            );
+        }
     }
 
     #[test]
@@ -14930,7 +15005,8 @@ impl WgpuState {
             visual_audit_scale_factor_override().unwrap_or_else(|| window.scale_factor()) as f32;
 
         let backend_env = std::env::var("DRAGONGUI_WGPU_BACKEND").ok();
-        let (backends, backend_policy) = choose_wgpu_backends(backend_env.as_deref());
+        let gpu_profile = GpuProfile::from_env();
+        let (backends, backend_policy) = choose_wgpu_backends(gpu_profile, backend_env.as_deref());
         let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         instance_descriptor.backends = backends;
         let instance = wgpu::Instance::new(instance_descriptor);
@@ -14967,7 +15043,7 @@ impl WgpuState {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("dragongui"),
                 required_features,
-                required_limits: wgpu::Limits::default(),
+                required_limits: gpu_profile.required_limits(&adapter.limits()),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 memory_hints,
                 trace: Default::default(),
@@ -23050,6 +23126,7 @@ impl WgpuState {
                 "adapter_backend": &self.adapter_backend,
                 "device_limits": {
                     "max_buffer_size": self.device.limits().max_buffer_size,
+                    "max_color_attachments": self.device.limits().max_color_attachments,
                     "max_storage_buffer_binding_size": self.device.limits().max_storage_buffer_binding_size,
                     "max_uniform_buffer_binding_size": self.device.limits().max_uniform_buffer_binding_size,
                     "max_vertex_buffers": self.device.limits().max_vertex_buffers,
@@ -33725,7 +33802,27 @@ pub fn run_event_loop(spec: AppSpec) -> Result<RunResult, DragonError> {
         .ok()
         .and_then(|v| v.parse::<u32>().ok());
 
-    let event_loop = EventLoop::<RuntimeEvent>::with_user_event()
+    let mut builder = EventLoop::<RuntimeEvent>::with_user_event();
+    #[cfg(target_os = "linux")]
+    if GpuProfile::from_env() == GpuProfile::Pi {
+        use winit::platform::{wayland::EventLoopBuilderExtWayland, x11::EventLoopBuilderExtX11};
+
+        let backend = std::env::var("DRAGONGUI_WGPU_BACKEND").ok();
+        let (backends, _) = choose_wgpu_backends(GpuProfile::Pi, backend.as_deref());
+        match std::env::var("DRAGONGUI_WINDOW_BACKEND").ok().as_deref() {
+            Some("x11") => {
+                builder.with_x11();
+            }
+            Some("wayland") => {
+                builder.with_wayland();
+            }
+            None if backends == wgpu::Backends::GL && std::env::var_os("DISPLAY").is_some() => {
+                builder.with_x11();
+            }
+            _ => {}
+        }
+    }
+    let event_loop = builder
         .build()
         .map_err(|e| DragonError::GpuInit(format!("event loop: {e}")))?;
     event_loop.set_control_flow(ControlFlow::Wait);
